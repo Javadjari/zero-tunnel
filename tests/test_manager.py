@@ -55,6 +55,16 @@ class ManagerTests(unittest.TestCase):
         connection.request.assert_not_called()
         connection.close.assert_called_once()
 
+    def test_api_update_uses_download_installer(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder)
+            (source / '.poolbridge-origin.json').write_text(json.dumps({
+                'transport': 'github-api', 'repo': 'Javadjari/poolbridge', 'ref': 'main'}))
+            with patch.object(m, 'SOURCE', source), patch.object(m, 'run') as command:
+                m.update()
+            command.assert_called_once_with(m.sys.executable, str(source / 'bootstrap.py'),
+                                             '--update', '--repo', 'Javadjari/poolbridge', '--ref', 'main')
+
 
 if __name__ == '__main__':
     unittest.main()

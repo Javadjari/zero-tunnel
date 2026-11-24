@@ -15,6 +15,22 @@ Client → 3x-ui / Xray روی ایران
 
 ## نصب — اول خارج، بعد ایران
 
+### نصب خودکار مستقیم از GitHub خصوصی
+
+یک‌بار یک **Fine-grained personal access token** برای ریپوی `Javadjari/poolbridge` بساز؛ فقط دسترسی **Contents: Read-only** لازم است. سپس همین **یک دستور** را روی اوبونتو اجرا کن:
+
+```bash
+sudo apt-get update && sudo apt-get install -y python3 ca-certificates && sudo python3 -c 'import getpass,urllib.request; t=getpass.getpass("GitHub token (Contents: read): "); r=urllib.request.Request("https://api.github.com/repos/Javadjari/poolbridge/contents/bootstrap.py?ref=main",headers={"Authorization":"Bearer "+t,"Accept":"application/vnd.github.raw+json","User-Agent":"PoolBridge-installer"}); exec(compile(urllib.request.urlopen(r,timeout=60).read(),"bootstrap.py","exec"),{"__name__":"__main__","BOOTSTRAP_TOKEN":t})'
+```
+
+توکن را فقط در ورودی مخفی ترمینال وارد کن. این دستور `bootstrap.py` را از GitHub می‌گیرد؛ سپس آرشیو کامل پروژه از GitHub دانلود می‌شود، پوشه‌ها و پیش‌نیازها ساخته می‌شوند، برنامه تست و نصب می‌شود و منوی انتخاب **ایران / خارج** باز می‌شود. دانلود و clone دستی لازم نیست. اول روی خارج و بعد روی ایران اجرا کن.
+
+برای آپدیت‌های بعدی، توکن به‌صورت فایل root-only با دسترسی `600` در `/etc/poolbridge/github-token` ذخیره می‌شود و کافی است `sudo poolbridge update` بزنی. انقضای توکن را هنگام ساختش مشخص کن. برای تعویض توکن منقضی‌شده همین دستور نصب را با توکن جدید تکرار کن؛ تنظیمات تونل حفظ می‌شوند. برای جلوگیری از ذخیرهٔ توکن، فایل `bootstrap.py` را دانلود و با `sudo python3 bootstrap.py --no-save-token` اجرا کن؛ در آن حالت آپدیت دوباره توکن می‌پرسد. حذف با `--purge` این توکن ذخیره‌شده را هم پاک می‌کند.
+
+لینک فایل نصب در حساب خودت: [bootstrap.py](https://github.com/Javadjari/poolbridge/blob/main/bootstrap.py). لینک ریپوی Private بدون احراز هویت به‌صورت ناشناس قابل دانلود نیست. راهنمای ساخت توکن: [مستند رسمی GitHub](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens).
+
+### نصب از پوشه یا با کلید SSH
+
 پوشهٔ کامل پروژه را روی هر دو سرور کپی کن، وارد پوشه شو و اجرا کن:
 
 ```bash

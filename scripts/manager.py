@@ -288,6 +288,10 @@ def update(source=None, repo=None, ref='main'):
     metadata = SOURCE / '.poolbridge-origin.json'
     if not repo and metadata.exists():
         origin = json.loads(metadata.read_text())
+        if origin.get('transport') == 'github-api':
+            run(sys.executable, str(SOURCE / 'bootstrap.py'), '--update',
+                '--repo', origin['repo'], '--ref', origin['ref'])
+            return
         repo, ref = origin['repo'], origin['ref']
     if not repo:
         raise ValueError('No remote repository configured. Use: poolbridge update --source /path/to/new/project OR --repo git@github.com:OWNER/REPO.git')

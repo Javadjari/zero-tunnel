@@ -18,6 +18,21 @@ jobs:
       - run: go vet ./...
       - run: python3 -m unittest discover -s tests -v
       - run: bash -n install.sh
+      - name: Download and install source directly from private GitHub
+        env:
+          POOLBRIDGE_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          sudo --preserve-env=POOLBRIDGE_GITHUB_TOKEN,GITHUB_SHA env "PATH=$PATH" python3 - <<'PY'
+          import os, sys, urllib.request
+          token = os.environ.pop('POOLBRIDGE_GITHUB_TOKEN')
+          ref = os.environ['GITHUB_SHA']
+          request = urllib.request.Request(
+              'https://api.github.com/repos/Javadjari/poolbridge/contents/bootstrap.py?ref=' + ref,
+              headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github.raw+json', 'User-Agent': 'PoolBridge-installer'})
+          code = urllib.request.urlopen(request, timeout=60).read()
+          sys.argv = ['bootstrap.py', '--ref', ref, '--no-setup', '--no-save-token']
+          exec(compile(code, 'bootstrap.py', 'exec'), {'__name__': '__main__', 'BOOTSTRAP_TOKEN': token})
+          PY
       - name: Install, configure, update, rollback, uninstall
         run: sudo env "PATH=$PATH" bash tests/ubuntu-smoke.sh
       - name: Cross compile

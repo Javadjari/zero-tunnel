@@ -26,6 +26,28 @@ type bufferedConn struct {
 	reader *bufio.Reader
 }
 
+type measuredConn struct {
+	net.Conn
+	up, down *int64
+}
+
+func (c *measuredConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	atomic.AddInt64(c.up, int64(n))
+	return n, err
+}
+func (c *measuredConn) Write(p []byte) (int, error) {
+	n, err := c.Conn.Write(p)
+	atomic.AddInt64(c.down, int64(n))
+	return n, err
+}
+func (c *measuredConn) CloseWrite() error {
+	if h, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return h.CloseWrite()
+	}
+	return c.Conn.Close()
+}
+
 func (c *bufferedConn) Read(b []byte) (int, error) { return c.reader.Read(b) }
 func (c *bufferedConn) CloseWrite() error {
 	if h, ok := c.Conn.(interface{ CloseWrite() error }); ok {
@@ -97,7 +119,7 @@ func Run(c Config) error {
 }
 
 func foreignHandler(c Config) http.Handler {
-	var active int64
+	var active, total, uploaded, downloaded int64
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		supplied := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		valid := subtle.ConstantTimeCompare([]byte(supplied), []byte(c.Token))
@@ -111,9 +133,12 @@ func foreignHandler(c Config) http.Handler {
 		if r.Method == "GET" && r.URL.Path == "/v1/exits" {
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(struct {
-				Exits  []Exit `json:"exits"`
-				Active int64  `json:"active_connections"`
-			}{c.Exits, atomic.LoadInt64(&active)})
+				Exits      []Exit `json:"exits"`
+				Active     int64  `json:"active_connections"`
+				Total      int64  `json:"total_connections"`
+				Uploaded   int64  `json:"bytes_upload"`
+				Downloaded int64  `json:"bytes_download"`
+			}{c.Exits, atomic.LoadInt64(&active), atomic.LoadInt64(&total), atomic.LoadInt64(&uploaded), atomic.LoadInt64(&downloaded)})
 			return
 		}
 		if r.Method != "CONNECT" || r.URL.Path != "/v1/tunnel" {
@@ -157,8 +182,9 @@ func foreignHandler(c Config) http.Handler {
 		}
 		conn.SetDeadline(time.Time{})
 		atomic.AddInt64(&active, 1)
+		atomic.AddInt64(&total, 1)
 		defer atomic.AddInt64(&active, -1)
-		relay(&bufferedConn{conn, rw.Reader}, dest)
+		relay(&measuredConn{Conn: &bufferedConn{conn, rw.Reader}, up: &uploaded, down: &downloaded}, dest)
 	})
 }
 

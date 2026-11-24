@@ -1,0 +1,463 @@
+#!/usr/bin/env python3
+"""PoolBridge HTTPS console. Standard library, fixed actions, no shell endpoint."""
+import argparse
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+import getpass
+import hashlib
+import hmac
+from http import HTTPStatus
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import socket
+import ssl
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import urlsplit
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import manager as m
+import operations as ops
+from monitor import Monitor
+
+SETTINGS = m.ETC / 'panel.json'
+UNIT = 'poolbridge-panel.service'
+WEB = Path(__file__).resolve().parent / 'web'
+SESSIONS = {}
+ATTEMPTS = {}
+JOBS = {}
+AUDIT = deque(maxlen=200)
+LOCK = threading.RLock()
+EXECUTOR = ThreadPoolExecutor(max_workers=1)
+PBKDF_ROUNDS = 600000
+
+
+def read_settings():
+    return json.loads(SETTINGS.read_text())
+
+
+def password_hash(password, salt):
+    return hashlib.pbkdf2_hmac('sha256', password.encode(), bytes.fromhex(salt), PBKDF_ROUNDS).hex()
+
+
+def valid_path(value):
+    value = '/' + str(value).strip('/') + '/'
+    if not re.fullmatch(r'/[A-Za-z0-9_-]{8,64}/', value):
+        raise ValueError('Panel path must contain 8..64 letters, numbers, _ or -')
+    return value
+
+
+def credentials(settings, username, password):
+    if not re.fullmatch(r'[A-Za-z0-9_-]{3,32}', username):
+        raise ValueError('Username must contain 3..32 letters, numbers, _ or -')
+    if not 12 <= len(password) <= 256:
+        raise ValueError('Use a password with 12..256 characters')
+    settings.update(username=username, salt=secrets.token_hex(16))
+    settings['password_hash'] = password_hash(password, settings['salt'])
+
+
+def check_password(settings, username, password):
+    if not isinstance(password, str) or len(password) > 256:
+        return False
+    digest = password_hash(password, settings['salt'])
+    return hmac.compare_digest(digest, settings['password_hash']) and hmac.compare_digest(str(username).encode(), settings['username'].encode())
+
+
+def save_settings(settings):
+    m.ETC.mkdir(parents=True, exist_ok=True, mode=0o700)
+    m.atomic_bytes(SETTINGS, json.dumps(settings, indent=2).encode())
+
+
+def install(port=None, path=None, username=None, reset=False):
+    created, password = not SETTINGS.exists(), None
+    settings = read_settings() if not created else {'bind': '0.0.0.0', 'port': ops.free_port(preferred=port),
+                                                   'path': valid_path(path or 'bridge-'+secrets.token_urlsafe(12))}
+    if port and int(port) != settings['port']:
+        settings['port'] = ops.free_port(preferred=port)
+    if path:
+        settings['path'] = valid_path(path)
+    if created or reset:
+        password = secrets.token_urlsafe(24) if not reset else getpass.getpass('New panel password (12+ characters): ')
+        credentials(settings, username or settings.get('username', 'admin'), password)
+    elif username and username != settings['username']:
+        settings['username'] = username
+        if not re.fullmatch(r'[A-Za-z0-9_-]{3,32}', username):
+            raise ValueError('Invalid username')
+    certs = m.ETC / 'panel-tls'
+    if not (certs / 'server.crt').exists():
+        m.run(m.CORE, 'cert', '-dir', str(certs))
+    save_settings(settings)
+    m.ssh_transport.write(m.ssh_transport.UNITS / UNIT, f'''[Unit]
+Description=PoolBridge HTTPS management console
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+[Service]
+ExecStart=/usr/bin/python3 /usr/local/lib/poolbridge/panel.py serve
+Restart=always
+RestartSec=3
+KillMode=process
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+''', 0o644)
+    m.ssh_transport.start(UNIT)
+    info(settings, password)
+
+
+def info(settings=None, password=None):
+    settings = settings or read_settings()
+    try:
+        addresses = [ip for ip, _ in m.discover() if ipaddress.ip_address(ip).is_global]
+        host = next((ip for ip in addresses if ':' not in ip), addresses[0] if addresses else 'SERVER_IP')
+    except (OSError, ValueError, subprocess.SubprocessError):
+        host = 'SERVER_IP'
+    if ':' in host:
+        host = '['+host+']'
+    print(f"Panel URL: https://{host}:{settings['port']}{settings['path']}")
+    print('Panel username:', settings['username'])
+    if password:
+        print('Panel password (shown once):', password)
+    else:
+        print('Reset password: sudo poolbridge panel reset')
+    print(f"Allow TCP {settings['port']} from your management IP. HTTPS uses a self-signed certificate.")
+
+
+def audit(action, state):
+    event = {'time': time.time(), 'action': action, 'state': state}
+    with LOCK:
+        AUDIT.appendleft(event)
+    # Fixed action names only; never log request bodies, API keys or credentials.
+    try:
+        with (m.ETC / 'panel-audit.jsonl').open('a') as stream:
+            stream.write(json.dumps(event)+'\n')
+        if (m.ETC / 'panel-audit.jsonl').stat().st_size > 1024*1024:
+            (m.ETC / 'panel-audit.jsonl').replace(m.ETC / 'panel-audit.previous.jsonl')
+    except OSError:
+        pass
+
+
+def public_config(config):
+    if not config:
+        return None
+    return {**{key: config.get(key) for key in ('role', 'listen', 'ssh_port', 'hysteria_ports', 'exits', 'mappings')},
+            'remotes': [{key: r.get(key) for key in ('id', 'name', 'address', 'endpoint', 'transport', 'hysteria_port')} for r in config.get('remotes', [])]}
+
+
+def services(config):
+    units = [m.SERVICE, UNIT]
+    if config and config['role'] == 'foreign':
+        units += ['poolbridge-ssh.service'] + [f'poolbridge-{p}.service' for p in config.get('hysteria_ports', {})]
+    if config:
+        units += [f"poolbridge-link-{r['id']}.service" for r in config.get('remotes', []) if r.get('transport') in ('ssh', 'hysteria2', 'hysteria2-obfs')]
+    result = subprocess.run(['systemctl', 'show', '--property=Id,ActiveState,SubState', *units], text=True, capture_output=True, timeout=8)
+    statuses = []
+    for block in result.stdout.strip().split('\n\n'):
+        fields = dict(line.split('=', 1) for line in block.splitlines() if '=' in line)
+        if fields.get('Id'):
+            statuses.append({'unit': fields['Id'], 'state': fields.get('ActiveState'), 'detail': fields.get('SubState')})
+    return statuses
+
+
+def settings_action(data):
+    settings = read_settings()
+    if not check_password(settings, settings['username'], data.get('current_password', '')):
+        raise ValueError('Current password is incorrect')
+    port = ops.number(data.get('port', settings['port']))
+    path = valid_path(data.get('path', settings['path']))
+    if port != settings['port']:
+        ops.free_port(preferred=port)
+    changed_address = port != settings['port'] or path != settings['path']
+    settings.update(port=port, path=path)
+    credentials(settings, data.get('username', settings['username']), data.get('password') or data['current_password'])
+    save_settings(settings)
+    with LOCK:
+        SESSIONS.clear()
+    subprocess.run(['systemd-run', '--unit', 'poolbridge-panel-reload-'+secrets.token_hex(4), '--on-active=3s',
+                    '/usr/bin/systemctl', 'restart', UNIT], check=True, capture_output=True)
+    return {'message': 'Panel settings saved. Sign in again.', 'port': port, 'path': path, 'relogin': True}
+
+
+def start_job(action, data):
+    allowed = {'setup', 'add_remote', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
+               'save_exits', 'enable_protocols', 'key_info', 'restart', 'update', 'uninstall', 'backup', 'restore', 'panel_settings'}
+    if action not in allowed:
+        raise ValueError('Unknown action')
+    with LOCK:
+        if any(job['state'] in ('queued', 'running') for job in JOBS.values()):
+            raise ValueError('Another action is running; wait for it to finish')
+        identifier = secrets.token_hex(8)
+        if len(JOBS) >= 100:
+            JOBS.pop(next(iter(JOBS)))
+        JOBS[identifier] = {'id': identifier, 'action': action, 'state': 'queued', 'time': time.time()}
+    def work():
+        with LOCK:
+            JOBS[identifier]['state'] = 'running'
+        audit(action, 'started')
+        try:
+            result = settings_action(data) if action == 'panel_settings' else ops.execute(action, data)
+            with LOCK:
+                JOBS[identifier].update(state='success', result=result)
+            audit(action, 'success')
+        except Exception as error:
+            # Do not reflect subprocess arguments/configuration or credentials.
+            message = str(error)[:500] if isinstance(error, (ValueError, RuntimeError)) else 'Action failed. Inspect service logs for details.'
+            with LOCK:
+                JOBS[identifier].update(state='failed', error=message)
+            audit(action, 'failed')
+    EXECUTOR.submit(work)
+    return identifier
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 32
+    slots = threading.BoundedSemaphore(24)
+
+    def get_request(self):
+        connection, address = super().get_request()
+        connection.settimeout(15)
+        if getattr(self, 'tls', None):
+            connection = self.tls.wrap_socket(connection, server_side=True, do_handshake_on_connect=False)
+        return connection, address
+
+    def process_request(self, request, address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, address):
+        try:
+            super().process_request_thread(request, address)
+        finally:
+            self.slots.release()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'PoolBridge'
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, status, data, content_type='application/json; charset=utf-8', cookie=None):
+        body = json.dumps(data, ensure_ascii=False).encode() if content_type.startswith('application/json') else data
+        self.send_response(status)
+        self.send_header('Content-Type', content_type)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        if cookie:
+            self.send_header('Set-Cookie', cookie)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def route(self):
+        path = urlsplit(self.path).path
+        base = self.server.settings['path']
+        return path[len(base):] if path.startswith(base) else None
+
+    def session(self):
+        try:
+            cookie = SimpleCookie(self.headers.get('Cookie', ''))
+            identifier = cookie['pb_session'].value
+        except (KeyError, ValueError):
+            return None
+        with LOCK:
+            session = SESSIONS.get(identifier)
+            if session and session['expires'] > time.time() and session['last'] > time.time()-1800:
+                session['last'] = time.time()
+                return session
+            SESSIONS.pop(identifier, None)
+        return None
+
+    def do_GET(self):
+        try:
+            route = self.route()
+            if route is None:
+                return self.reply(404, {'error': 'Not found'})
+            assets = {'': ('index.html', 'text/html; charset=utf-8'), 'app.js': ('app.js', 'text/javascript; charset=utf-8'),
+                      'style.css': ('style.css', 'text/css; charset=utf-8')}
+            if route in assets:
+                filename, mime = assets[route]
+                return self.reply(200, (WEB / filename).read_bytes(), mime)
+            demo = getattr(self.server, 'demo', False)
+            session = self.session()
+            if not demo and not session:
+                return self.reply(401, {'error': 'Sign in required'})
+            if route == 'api/state':
+                if demo:
+                    return self.reply(200, demo_state())
+                config = m.load() if m.CONFIG.exists() else None
+                with LOCK:
+                    audit_items = list(AUDIT)[:30]
+                    jobs = [{key: job.get(key) for key in ('id', 'action', 'state', 'time', 'error')} for job in JOBS.values()][-20:]
+                return self.reply(200, {'config': public_config(config), 'metrics': self.server.monitor.snapshot(),
+                    'services': services(config), 'addresses': [{'ip': ip, 'interface': interface} for ip, interface in m.discover()],
+                    'protocols': ops.CATALOG, 'csrf': session['csrf'], 'username': self.server.settings['username'],
+                    'panel': {key: self.server.settings[key] for key in ('port', 'path')}, 'version': (m.SOURCE/'VERSION').read_text().strip(),
+                    'hostname': socket.gethostname(), 'audit': audit_items, 'jobs': jobs, 'time': time.time()})
+            if route.startswith('api/jobs/'):
+                with LOCK:
+                    job = JOBS.get(route.rsplit('/', 1)[1])
+                    return self.reply(200 if job else 404, job or {'error': 'Job not found'})
+            if route == 'api/logs':
+                if demo:
+                    return self.reply(200, {'text': 'Preview mode · no server logs'})
+                result = subprocess.run(['journalctl', '-u', 'poolbridge', '-u', 'poolbridge-ssh', '-u', 'poolbridge-link-*',
+                                         '-u', 'poolbridge-hysteria*', '-u', 'poolbridge-update-*', '-n', '120', '--no-pager', '-o', 'short-iso'],
+                                        capture_output=True, text=True, timeout=10)
+                return self.reply(200, {'text': result.stdout[-60000:]})
+            if route == 'api/xray':
+                if demo:
+                    return self.reply(200, {'text': '{"outbounds": []}'})
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    m.xray(m.load())
+                return self.reply(200, {'text': output.getvalue()})
+            return self.reply(404, {'error': 'Not found'})
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            self.reply(500, {'error': 'Unable to read server state'})
+
+    def do_POST(self):
+        try:
+            route = self.route()
+            if route is None:
+                return self.reply(404, {'error': 'Not found'})
+            if getattr(self.server, 'demo', False):
+                return self.reply(403, {'error': 'Preview is read-only'})
+            origin = self.headers.get('Origin')
+            if origin != 'https://' + self.headers.get('Host', ''):
+                return self.reply(403, {'error': 'Origin check failed'})
+            if self.headers.get('Content-Type', '').split(';')[0] != 'application/json' or self.headers.get('Transfer-Encoding'):
+                return self.reply(415, {'error': 'Use application/json'})
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 65536:
+                return self.reply(413, {'error': 'Invalid request size'})
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError('Expected an object')
+            if route == 'api/login':
+                return self.login(data)
+            session = self.session()
+            if not session:
+                return self.reply(401, {'error': 'Sign in required'})
+            if not hmac.compare_digest(self.headers.get('X-CSRF-Token', ''), session['csrf']):
+                return self.reply(403, {'error': 'CSRF check failed'})
+            if route == 'api/logout':
+                with LOCK:
+                    SESSIONS.clear()
+                return self.reply(200, {'message': 'Signed out'}, cookie=f"pb_session=; Path={self.server.settings['path']}; Max-Age=0; Secure; HttpOnly; SameSite=Strict")
+            if route == 'api/action':
+                return self.reply(202, {'id': start_job(data['action'], data.get('data', {}))})
+            self.reply(404, {'error': 'Not found'})
+        except (ValueError, KeyError, TypeError):
+            self.reply(400, {'error': 'Invalid request or another action is running'})
+        except (OSError, subprocess.SubprocessError):
+            self.reply(500, {'error': 'Request failed'})
+
+    def login(self, data):
+        now, ip = time.time(), self.client_address[0]
+        with LOCK:
+            for key in list(ATTEMPTS):
+                ATTEMPTS[key] = [stamp for stamp in ATTEMPTS[key] if stamp > now-60]
+                if not ATTEMPTS[key]:
+                    del ATTEMPTS[key]
+            if len(ATTEMPTS.get(ip, [])) >= 5 or len(ATTEMPTS) >= 1000:
+                return self.reply(429, {'error': 'Too many attempts. Try again in one minute.'})
+            ATTEMPTS.setdefault(ip, []).append(now)
+        if not check_password(self.server.settings, data.get('username', ''), data.get('password', '')):
+            audit('login', 'failed')
+            return self.reply(401, {'error': 'Username or password is incorrect'})
+        identifier, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        with LOCK:
+            ATTEMPTS.pop(ip, None)
+            for key in list(SESSIONS):
+                if SESSIONS[key]['expires'] < now:
+                    del SESSIONS[key]
+            if len(SESSIONS) >= 256:
+                SESSIONS.pop(next(iter(SESSIONS)))
+            SESSIONS[identifier] = {'csrf': csrf, 'expires': now+8*3600, 'last': now}
+        audit('login', 'success')
+        cookie = f"pb_session={identifier}; Path={self.server.settings['path']}; Secure; HttpOnly; SameSite=Strict; Max-Age=28800"
+        self.reply(200, {'csrf': csrf}, cookie=cookie)
+
+
+def demo_state():
+    # Explicit preview data; never used as production telemetry.
+    import math
+    now = time.time()
+    history = [{'time': now-(59-i)*5, 'cpu': 18+math.sin(i/7)*5, 'memory_used': 1.2e9, 'memory_total': 4e9,
+                'rx_bps': (55+math.sin(i/5)*18)*1e6, 'tx_bps': (35+math.cos(i/7)*12)*1e6,
+                'uptime': 126430, 'load': 0.6, 'disk_used': 12e9, 'disk_total': 80e9} for i in range(60)]
+    remotes = [{'id': 'a'*12, 'name': 'Frankfurt · Primary', 'endpoint': '192.0.2.10:9444', 'transport': 'ssh'},
+               {'id': 'b'*12, 'name': 'Amsterdam · Edge', 'endpoint': '192.0.2.20:48721', 'transport': 'hysteria2-obfs'}]
+    return {'demo': True, 'config': {'role': 'iran', 'remotes': remotes, 'mappings': [
+        {'name': 'EU · Main', 'listen': '127.0.0.1:10801', 'remote_id': 'a'*12, 'exit_id': 'one'},
+        {'name': 'EU · Backup', 'listen': '127.0.0.1:10802', 'remote_id': 'b'*12, 'exit_id': 'two'}]},
+        'metrics': {'history': history, 'remotes': {r['id']: {'online': True, 'checked_at': now, 'latency_ms': 68+i*11,
+        'active_connections': 124-i*40, 'exits': [{'id': 'one' if i == 0 else 'two', 'name': 'Exit '+str(i+1), 'ip': f'192.0.2.{10+i}'}]} for i, r in enumerate(remotes)}},
+        'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
+        'version': '0.3.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
+        'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
+
+
+def serve(demo=False, port=8765):
+    settings = {'path': '/preview/', 'port': port, 'bind': '127.0.0.1'} if demo else read_settings()
+    server = Server((settings['bind'], settings['port']), Handler)
+    server.settings, server.demo = settings, demo
+    if not demo:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        context.load_cert_chain(m.ETC/'panel-tls/server.crt', m.ETC/'panel-tls/server.key')
+        server.tls = context
+        server.monitor = Monitor(m.ETC)
+        server.monitor.start()
+    print(f"PoolBridge console listening on {settings['bind']}:{settings['port']}{settings['path']}", flush=True)
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('command', nargs='?', default='info', choices=['install', 'setup', 'reset', 'info', 'serve', 'demo', 'disable'])
+    parser.add_argument('--port', type=int)
+    parser.add_argument('--path')
+    parser.add_argument('--username')
+    args = parser.parse_args()
+    if args.command in ('install', 'setup', 'reset'):
+        install(args.port, args.path, args.username, args.command == 'reset')
+    elif args.command == 'info':
+        info()
+    elif args.command in ('serve', 'demo'):
+        serve(args.command == 'demo', args.port or 8765)
+    elif args.command == 'disable':
+        m.run('systemctl', 'disable', '--now', UNIT)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print('Panel error:', error, file=sys.stderr)
+        sys.exit(1)

@@ -83,6 +83,10 @@ VERSION="$(tr -d '\r\n' < "$SOURCE/VERSION")"
 )
 install -m 0755 "$SOURCE/scripts/manager.py" "$TEMP/stage/manager.py"
 install -m 0644 "$SOURCE/scripts/ssh_transport.py" "$TEMP/stage/ssh_transport.py"
+for module in hysteria_transport operations monitor panel; do
+    install -m 0644 "$SOURCE/scripts/$module.py" "$TEMP/stage/$module.py"
+done
+cp -a "$SOURCE/scripts/web" "$TEMP/stage/web"
 "$TEMP/stage/poolbridge-core" version
 # Check compatibility with the live configuration before stopping the running daemon.
 if [[ -f "$CONFIG" ]]; then "$TEMP/stage/poolbridge-core" check -config "$CONFIG"; fi
@@ -154,6 +158,7 @@ if [[ -f "$CONFIG" ]]; then
     systemctl is-active --quiet poolbridge.service
     /usr/local/bin/poolbridge restore-transport
 fi
+python3 "$ROOT/panel.py" install
 trap - ERR
 echo "PoolBridge $VERSION installed. Manage with: sudo poolbridge"
 if ((!UPDATE && !NO_SETUP)) && [[ ! -f "$CONFIG" ]]; then /usr/local/bin/poolbridge setup; fi

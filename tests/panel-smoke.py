@@ -1,0 +1,63 @@
+"""Authenticated HTTPS console on the actual installed systemd service."""
+import http.client
+import json
+from pathlib import Path
+import secrets
+import ssl
+import sys
+import time
+import subprocess
+
+sys.path.insert(0, '/usr/local/lib/poolbridge')
+import panel
+settings = panel.read_settings()
+password = secrets.token_urlsafe(24)
+panel.credentials(settings, 'ciadmin', password)
+panel.save_settings(settings)
+subprocess.run(['systemctl', 'restart', panel.UNIT], check=True)
+time.sleep(2)
+address = '127.0.0.1:'+str(settings['port'])
+
+
+def request(path, body=None, cookie='', csrf=''):
+    # Loopback integration only: production browsers use HTTPS and verify/accept the certificate.
+    connection = http.client.HTTPSConnection(address, context=ssl._create_unverified_context(), timeout=15)
+    headers = {'Origin': 'https://'+address, 'Content-Type': 'application/json', 'Cookie': cookie, 'X-CSRF-Token': csrf}
+    connection.request('POST' if body is not None else 'GET', settings['path']+path,
+                       body=json.dumps(body) if body is not None else None, headers=headers)
+    response = connection.getresponse()
+    raw = response.read()
+    result = response.status, dict(response.getheaders()), raw
+    connection.close()
+    return result
+
+
+assert request('api/state')[0] == 401
+status, headers, body = request('api/login', {'username': 'ciadmin', 'password': password})
+assert status == 200, body
+cookie, csrf = headers['Set-Cookie'].split(';')[0], json.loads(body)['csrf']
+assert request('api/action', {'action': 'restart'}, cookie)[0] == 403
+status, headers, body = request('api/state', cookie=cookie)
+assert status == 200, body
+state = json.loads(body)
+assert state['config']['role'] == 'foreign'
+assert panel.m.load()['token'].encode() not in body
+assert settings['password_hash'].encode() not in body
+assert 'frame-ancestors' in headers['Content-Security-Policy']
+assert request('app.js')[0] == 200
+status, _, body = request('api/action', {'action': 'key_info', 'data': {}}, cookie, csrf)
+assert status == 202, body
+job = json.loads(body)['id']
+for _ in range(20):
+    status, _, body = request('api/jobs/'+job, cookie=cookie)
+    value = json.loads(body)
+    if value['state'] in ('failed', 'success'):
+        assert value['state'] == 'success', value
+        assert len(value['result']['api_key']) == 20
+        break
+    time.sleep(0.5)
+else:
+    raise AssertionError('Panel action did not finish')
+assert request('api/logout', {}, cookie, csrf)[0] == 200
+assert request('api/state', cookie=cookie)[0] == 401
+print('HTTPS login, sessions, CSRF, secret redaction and real management action passed.')

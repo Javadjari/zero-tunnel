@@ -41,7 +41,7 @@ class ManagerTests(unittest.TestCase):
 
     def test_failed_enrollment_cleans_up_created_forward(self):
         remote = {'id': 'a'*12, 'transport': 'ssh'}
-        with patch.object(m, 'ask', return_value='192.0.2.1'), patch.object(m.getpass, 'getpass', return_value='a'*20), patch.object(m.ssh_transport, 'connect', return_value=remote), patch.object(m, 'inventory', side_effect=OSError('offline')), patch.object(m.ssh_transport, 'remove') as remove:
+        with patch.object(m, 'ask', side_effect=['192.0.2.1', '1']), patch.object(m.getpass, 'getpass', return_value='a'*20), patch.object(m.ssh_transport, 'connect', return_value=remote), patch.object(m, 'inventory', side_effect=OSError('offline')), patch.object(m.ssh_transport, 'remove') as remove:
             with self.assertRaises(OSError):
                 m.add_remote({'role': 'iran', 'remotes': [], 'mappings': []})
         remove.assert_called_once_with('a'*12)

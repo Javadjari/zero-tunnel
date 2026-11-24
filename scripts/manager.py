@@ -224,7 +224,7 @@ def inventory(remote):
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE
     context.minimum_version = ssl.TLSVersion.TLSv1_2
-    connection = http.client.HTTPSConnection(host, p, context=context, timeout=15)
+    connection = http.client.HTTPSConnection(host, p, context=context, timeout=remote.get('timeout', 15))
     try:
         connection.connect()
         cert = connection.sock.getpeercert(binary_form=True)
@@ -265,14 +265,18 @@ def add_remote(config):
             # Validate before prompting for the secret.
             ssh_transport.endpoint(address or '')
             token = getpass.getpass('API key / کلید ۲۰ کاراکتری: ').strip()
-            remote = ssh_transport.connect(address, token, secrets.token_hex(6))
+            print('1) SSH (recommended)\n2) Hysteria 2 / QUIC\n3) Hysteria 2 / Salamander')
+            protocol = {'1': 'ssh', '2': 'hysteria2', '3': 'hysteria2-obfs'}.get(ask('Transport', '1'))
+            if not protocol:
+                raise ValueError('Select 1, 2 or 3')
+            remote = ssh_transport.connect(address, token, secrets.token_hex(6), protocol)
         info = inventory(remote)
         remote['name'] = ask('Foreign server name', f"foreign-{len(config['remotes'])+1}")
         candidate = copy.deepcopy(config)
         candidate['remotes'].append(remote)
         add_mapping(candidate, remote, info)
     except BaseException:
-        if remote and remote.get('transport') == 'ssh':
+        if remote and remote.get('transport') in ('ssh', 'hysteria2', 'hysteria2-obfs'):
             ssh_transport.remove(remote['id'])
         raise
 
@@ -362,6 +366,8 @@ def update(source=None, repo=None, ref='main'):
 
 
 def uninstall(purge=False):
+    subprocess.run(['systemctl', 'disable', '--now', 'poolbridge-panel.service'], check=False)
+    Path('/etc/systemd/system/poolbridge-panel.service').unlink(missing_ok=True)
     ssh_transport.uninstall()
     subprocess.run(['systemctl', 'disable', '--now', SERVICE], check=False)
     Path('/etc/systemd/system/poolbridge.service').unlink(missing_ok=True)
@@ -405,7 +411,7 @@ def menu():
                 config['remotes'].remove(r)
                 config['mappings'] = [m for m in config['mappings'] if m['remote_id'] != r['id']]
                 save(config)
-                if r.get('transport') == 'ssh':
+                if r.get('transport') in ('ssh', 'hysteria2', 'hysteria2-obfs'):
                     ssh_transport.remove(r['id'])
             elif option == '7':
                 xray(config)
@@ -427,6 +433,11 @@ def menu():
 
 
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == 'panel':
+        if hasattr(os, 'geteuid') and os.geteuid() != 0:
+            raise ValueError('Run with sudo/root')
+        run(sys.executable, str(Path(__file__).resolve().parent / 'panel.py'), *sys.argv[2:])
+        return
     parser = argparse.ArgumentParser(description='PoolBridge manager')
     parser.add_argument('command', nargs='?', default='menu', choices=['menu', 'setup', 'status', 'pair', 'key', 'restore-transport', 'xray', 'update', 'uninstall'])
     parser.add_argument('--legacy', action='store_true', help='Print a legacy direct-TLS PB1 pairing code')

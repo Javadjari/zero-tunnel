@@ -1,0 +1,108 @@
+"""Host counters and authenticated tunnel probes. Host traffic is not billing data."""
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import sqlite3
+import threading
+import time
+
+
+class Monitor:
+    def __init__(self, directory):
+        self.directory = directory
+        self.lock = threading.Lock()
+        self.history = deque(maxlen=180)
+        self.remotes = {}
+        self.previous = None
+        self.stop = threading.Event()
+        self.pool = ThreadPoolExecutor(max_workers=4)
+        self.pending = {}
+        try:
+            with sqlite3.connect(str(directory / 'metrics.sqlite3')) as database:
+                database.execute('CREATE TABLE IF NOT EXISTS samples (time REAL PRIMARY KEY, payload TEXT NOT NULL)')
+                rows = database.execute('SELECT payload FROM samples ORDER BY time DESC LIMIT 180').fetchall()
+                self.history.extend(json.loads(row[0]) for row in reversed(rows))
+        except (OSError, sqlite3.Error):
+            pass
+
+    def start(self):
+        threading.Thread(target=self.loop, daemon=True).start()
+
+    def snapshot(self):
+        with self.lock:
+            return {'history': list(self.history), 'remotes': dict(self.remotes)}
+
+    def sample(self):
+        now = time.time()
+        cpu = [int(v) for v in Path('/proc/stat').read_text().splitlines()[0].split()[1:9]]
+        memory = {line.split(':')[0]: int(line.split()[1])*1024 for line in Path('/proc/meminfo').read_text().splitlines() if len(line.split()) >= 2}
+        rx = tx = 0
+        for line in Path('/proc/net/dev').read_text().splitlines()[2:]:
+            name, fields = line.split(':')
+            if name.strip() == 'lo':
+                continue
+            values = fields.split()
+            rx += int(values[0]); tx += int(values[8])
+        busy, total = sum(cpu) - cpu[3] - cpu[4], sum(cpu)
+        result = {'time': now, 'cpu': None, 'rx_bps': 0, 'tx_bps': 0,
+                  'memory_used': memory['MemTotal']-memory.get('MemAvailable', memory.get('MemFree', 0)),
+                  'memory_total': memory['MemTotal'], 'uptime': float(Path('/proc/uptime').read_text().split()[0]),
+                  'load': os.getloadavg()[0], 'disk_used': shutil.disk_usage('/').used,
+                  'disk_total': shutil.disk_usage('/').total, 'rx_bytes': rx, 'tx_bytes': tx}
+        if self.previous:
+            old_time, old_busy, old_total, old_rx, old_tx = self.previous
+            elapsed = max(0.001, now-old_time)
+            result['cpu'] = round(100*max(0, busy-old_busy)/max(1, total-old_total), 1)
+            result['rx_bps'] = max(0, (rx-old_rx)*8/elapsed)
+            result['tx_bps'] = max(0, (tx-old_tx)*8/elapsed)
+        self.previous = (now, busy, total, rx, tx)
+        return result
+
+    def probe(self, remote):
+        import manager as m
+        started = time.monotonic()
+        try:
+            info = m.inventory(dict(remote, timeout=5))
+            return {'online': True, 'latency_ms': round((time.monotonic()-started)*1000), 'checked_at': time.time(), **info}
+        except Exception:
+            return {'online': False, 'checked_at': time.time(), 'error': 'API unreachable; inspect tunnel logs'}
+
+    def loop(self):
+        import manager as m
+        import hashlib
+        import ssl
+        while not self.stop.is_set():
+            try:
+                sample = self.sample()
+                with self.lock:
+                    self.history.append(sample)
+                with sqlite3.connect(str(self.directory / 'metrics.sqlite3'), timeout=2) as database:
+                    database.execute('INSERT OR REPLACE INTO samples VALUES (?, ?)', (sample['time'], json.dumps(sample)))
+                    database.execute('DELETE FROM samples WHERE time < ?', (time.time()-7*86400,))
+                if m.CONFIG.exists():
+                    config = m.load()
+                    remotes = config.get('remotes', [])
+                    if config['role'] == 'foreign':
+                        der = ssl.PEM_cert_to_DER_cert(Path(config['cert']).read_text())
+                        port = config['listen'].rsplit(':', 1)[1]
+                        remotes = [{'id': 'local', 'address': '127.0.0.1:'+port, 'token': config['token'], 'fingerprint': hashlib.sha256(der).hexdigest()}]
+                    valid = {r['id'] for r in remotes}
+                    with self.lock:
+                        self.remotes = {key: value for key, value in self.remotes.items() if key in valid}
+                    for remote in remotes:
+                        identifier = remote['id']
+                        future = self.pending.get(identifier)
+                        if future and future.done():
+                            with self.lock:
+                                self.remotes[identifier] = future.result()
+                            del self.pending[identifier]
+                        checked = self.remotes.get(identifier, {}).get('checked_at', 0)
+                        if identifier not in self.pending and time.time()-checked > 15:
+                            self.pending[identifier] = self.pool.submit(self.probe, remote)
+            except (OSError, ValueError, sqlite3.Error, KeyError):
+                pass
+            self.stop.wait(5)

@@ -19,6 +19,8 @@ systemctl start poolbridge
 sleep 2
 systemctl is-active --quiet poolbridge
 python3 tests/ssh-smoke.py
+python3 tests/hysteria-smoke.py
+python3 tests/panel-smoke.py
 before="$(sha256sum /etc/poolbridge/config.json)"
 poolbridge update --source "$PWD"
 [[ "$before" == "$(sha256sum /etc/poolbridge/config.json)" ]]
@@ -48,9 +50,11 @@ poolbridge uninstall
 [[ -f /etc/poolbridge/config.json ]]
 [[ ! -f /etc/systemd/system/poolbridge.service ]]
 [[ ! -f /etc/systemd/system/poolbridge-ssh.service ]]
+[[ ! -f /etc/systemd/system/poolbridge-panel.service ]]
 ! compgen -G '/etc/systemd/system/poolbridge-link-*.service' >/dev/null
 bash install.sh --no-setup
 systemctl is-active --quiet poolbridge
 systemctl is-active --quiet poolbridge-ssh
+systemctl is-active --quiet poolbridge-panel
 poolbridge uninstall --purge
 [[ ! -e /etc/poolbridge ]]

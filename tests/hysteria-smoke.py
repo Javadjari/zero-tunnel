@@ -1,0 +1,100 @@
+"""Real QUIC and Salamander relay through the pinned official Hysteria binary."""
+import json
+from pathlib import Path
+import secrets
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+sys.path.insert(0, '/usr/local/lib/poolbridge')
+import manager as m
+import operations
+import hysteria_transport as hy
+
+config = m.load()
+config['hysteria_ports'] = {p: operations.free_port('udp') for p in hy.PROTOCOLS}
+assert len(set(config['hysteria_ports'].values())) == 2
+m.save(config)
+hy.server(config)
+
+
+def relay(remote):
+    with socket.socket() as echo, tempfile.TemporaryDirectory() as folder:
+        echo.bind(('0.0.0.0', 0)); echo.listen(); echo.settimeout(20)
+        peers = []
+        payload = secrets.token_bytes(8192)
+        def worker():
+            connection, peer = echo.accept()
+            peers.append(peer[0])
+            with connection:
+                connection.settimeout(15)
+                while True:
+                    data = connection.recv(8192)
+                    if not data:
+                        break
+                    connection.sendall(data)
+        thread = threading.Thread(target=worker, daemon=True); thread.start()
+        with socket.socket() as reserve:
+            reserve.bind(('127.0.0.1', 0)); port = reserve.getsockname()[1]
+        cfg = Path(folder)/'iran.json'
+        cfg.write_text(json.dumps({'role': 'iran', 'remotes': [remote], 'mappings': [
+            {'listen': f'127.0.0.1:{port}', 'remote_id': remote['id'], 'exit_id': config['exits'][0]['id']}]}))
+        core = subprocess.Popen([m.CORE, 'serve', '-config', str(cfg)])
+        try:
+            for _ in range(50):
+                try:
+                    connection = socket.create_connection(('127.0.0.1', port), timeout=1)
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            else:
+                raise AssertionError('SOCKS listener failed')
+            def read_exact(sock, size):
+                result = b''
+                while len(result) < size:
+                    data = sock.recv(size-len(result))
+                    if not data:
+                        raise AssertionError('Unexpected EOF')
+                    result += data
+                return result
+            with connection:
+                connection.settimeout(15)
+                connection.sendall(b'\x05\x01\x00')
+                assert read_exact(connection, 2) == b'\x05\x00'
+                connection.sendall(b'\x05\x01\x00\x01'+socket.inet_aton('127.0.0.1')+struct.pack('!H', echo.getsockname()[1]))
+                assert read_exact(connection, 10)[1] == 0
+                connection.sendall(payload)
+                assert read_exact(connection, len(payload)) == payload
+            thread.join(timeout=5)
+            assert peers == [config['exits'][0]['ip']], peers
+        finally:
+            core.terminate(); core.wait(timeout=10)
+
+
+for protocol in hy.PROTOCOLS:
+    identifier = secrets.token_hex(6)
+    remote = None
+    try:
+        remote = m.ssh_transport.connect('127.0.0.1:'+str(config['ssh_port']), config['token'], identifier, protocol)
+        assert m.inventory(remote)['exits']
+        relay(remote)
+        # Kill and restart the client; new API connections must recover.
+        subprocess.run(['systemctl', 'kill', '--signal=KILL', f'poolbridge-link-{identifier}.service'], check=True)
+        for _ in range(50):
+            try:
+                assert m.inventory(dict(remote, timeout=2))['exits']
+                break
+            except (OSError, ValueError):
+                time.sleep(0.3)
+        else:
+            raise AssertionError('QUIC client did not reconnect')
+        print(protocol+': authenticated inventory, SOCKS relay, source IP and reconnect passed.')
+    except BaseException:
+        subprocess.run(['journalctl', '-u', f'poolbridge-{protocol}', '-u', f'poolbridge-link-{identifier}', '-n', '80', '--no-pager'])
+        raise
+    finally:
+        m.ssh_transport.remove(identifier)

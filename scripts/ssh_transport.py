@@ -139,7 +139,7 @@ def remote_id(value):
     return value
 
 
-def connect(address, token, identifier):
+def connect(address, token, identifier, protocol='ssh'):
     identifier = remote_id(identifier)
     host, p = endpoint(address)
     keys = material(token)
@@ -185,10 +185,20 @@ def connect(address, token, identifier):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             local = sock.getsockname()[1]
-        remote = {'id': identifier, 'transport': 'ssh', 'endpoint': f'[{host}]:{p}' if ':' in host else f'{host}:{p}',
+        if protocol not in ('ssh', 'hysteria2', 'hysteria2-obfs'):
+            raise ValueError('Unsupported transport')
+        remote = {'id': identifier, 'transport': protocol, 'endpoint': f'[{host}]:{p}' if ':' in host else f'{host}:{p}',
                   'address': f'127.0.0.1:{local}', 'token': token, 'fingerprint': pin,
                   'tls_port': tls_port}
-        link(remote)
+        if protocol == 'ssh':
+            link(remote)
+        else:
+            import hysteria_transport
+            available = metadata.get('hysteria_ports') or {}
+            if protocol not in available:
+                raise ValueError('Enable this Hysteria protocol on the foreign server first')
+            remote['hysteria_port'] = available[protocol]
+            hysteria_transport.link(remote)
         # Starting systemd does not mean the authenticated forward is listening yet.
         for _ in range(50):
             try:
@@ -240,14 +250,20 @@ def remove(identifier, keep_keys=False):
 
 
 def restore(config):
+    import hysteria_transport
     if config['role'] == 'foreign' and config.get('ssh_port'):
         server(config)
+        hysteria_transport.server(config)
     for remote in config.get('remotes', []):
         if remote.get('transport') == 'ssh':
             link(remote)
+        elif remote.get('transport') in hysteria_transport.PROTOCOLS:
+            hysteria_transport.link(remote)
 
 
 def uninstall():
+    import hysteria_transport
+    hysteria_transport.uninstall()
     for path in UNITS.glob('poolbridge-link-*.service'):
         identifier = path.name[len('poolbridge-link-'):-len('.service')]
         remove(identifier, keep_keys=True)

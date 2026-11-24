@@ -41,16 +41,17 @@ type Mapping struct {
 	ExitID   string `json:"exit_id"`
 }
 type Config struct {
-	LegacyTokens []string  `json:"legacy_tokens,omitempty"`
-	SSHPort      int       `json:"ssh_port,omitempty"`
-	Role         string    `json:"role"`
-	Listen       string    `json:"listen,omitempty"`
-	Token        string    `json:"token,omitempty"`
-	Cert         string    `json:"cert,omitempty"`
-	Key          string    `json:"key,omitempty"`
-	Exits        []Exit    `json:"exits,omitempty"`
-	Remotes      []Remote  `json:"remotes,omitempty"`
-	Mappings     []Mapping `json:"mappings,omitempty"`
+	HysteriaPorts map[string]int `json:"hysteria_ports,omitempty"`
+	LegacyTokens  []string       `json:"legacy_tokens,omitempty"`
+	SSHPort       int            `json:"ssh_port,omitempty"`
+	Role          string         `json:"role"`
+	Listen        string         `json:"listen,omitempty"`
+	Token         string         `json:"token,omitempty"`
+	Cert          string         `json:"cert,omitempty"`
+	Key           string         `json:"key,omitempty"`
+	Exits         []Exit         `json:"exits,omitempty"`
+	Remotes       []Remote       `json:"remotes,omitempty"`
+	Mappings      []Mapping      `json:"mappings,omitempty"`
 	// Private destinations are blocked unless explicitly enabled in the config.
 	AllowPrivate bool `json:"allow_private,omitempty"`
 }
@@ -83,6 +84,11 @@ func validAddr(s string, local bool) error {
 }
 func (c Config) Validate() error {
 	if c.Role == "foreign" {
+		for protocol, port := range c.HysteriaPorts {
+			if (protocol != "hysteria2" && protocol != "hysteria2-obfs") || port < 1024 || port > 65535 {
+				return errors.New("invalid Hysteria protocol/port")
+			}
+		}
 		if err := validAddr(c.Listen, false); err != nil {
 			return err
 		}

@@ -1,0 +1,262 @@
+"""Shared, non-interactive management actions for CLI and web console."""
+import contextlib
+import copy
+import hashlib
+import ipaddress
+import json
+from pathlib import Path
+import re
+import secrets
+import socket
+import subprocess
+
+CATALOG = [
+    {'id': 'ssh', 'name': 'SSH', 'recommended': True, 'network': 'TCP', 'description': 'اتصال فعلی؛ پایدار، با اتصال مجدد خودکار'},
+    {'id': 'hysteria2', 'name': 'Hysteria 2 · QUIC', 'recommended': False, 'network': 'UDP', 'description': 'برای مسیر UDP سالم؛ قبل از انتخاب تست کن'},
+    {'id': 'hysteria2-obfs', 'name': 'Hysteria 2 · Salamander', 'recommended': False, 'network': 'UDP', 'description': 'پوشاندن الگوی QUIC؛ عبور یا شناسایی‌نشدن تضمین نمی‌شود'}]
+
+
+@contextlib.contextmanager
+def locked():
+    import manager as m
+    m.ETC.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (m.ETC / 'management.lock').open('a') as stream:
+        try:
+            import fcntl
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except ImportError:
+            pass
+        except BlockingIOError:
+            raise ValueError('Another management action is running; try again shortly')
+        yield
+
+
+def number(value):
+    value = int(value)
+    if not 1024 <= value <= 65535:
+        raise ValueError('Port must be 1024..65535')
+    return value
+
+
+def label(value):
+    value = str(value).strip()
+    if not value or len(value) > 80 or any(ord(c) < 32 for c in value):
+        raise ValueError('Use a name of 1..80 printable characters')
+    return value
+
+
+def free_port(protocol='tcp', preferred=None):
+    kind = socket.SOCK_DGRAM if protocol == 'udp' else socket.SOCK_STREAM
+    candidates = ([number(preferred)] if preferred else []) + [43000 + secrets.randbelow(16000) for _ in range(100)]
+    for port in candidates:
+        try:
+            with socket.socket(socket.AF_INET, kind) as sock:
+                sock.bind(('0.0.0.0', port))
+                return port
+        except OSError:
+            if preferred:
+                raise ValueError(f'{protocol.upper()} port {preferred} is occupied')
+    raise ValueError('No free port found')
+
+
+def secret_info(config):
+    import manager as m
+    addresses = [e['ip'] for e in config.get('exits', []) if ipaddress.ip_address(e['ip']).is_global]
+    return {'ips': addresses, 'ssh_port': config.get('ssh_port'), 'api_key': config.get('token'),
+            'hysteria_ports': config.get('hysteria_ports', {})}
+
+
+def enroll(config, address, token, name, protocol='ssh'):
+    import manager as m
+    if config['role'] != 'iran' or len(config['remotes']) >= 64:
+        raise ValueError('Only Iran servers can add up to 64 foreign connections')
+    if protocol not in [p['id'] for p in CATALOG]:
+        raise ValueError('Select a supported protocol')
+    name = label(name)
+    remote = m.ssh_transport.connect(address, token, secrets.token_hex(6), protocol)
+    try:
+        info = m.inventory(remote)
+        remote['name'] = name
+        config['remotes'].append(remote)
+        m.save(config)
+        return {'message': 'Foreign server connected', 'exits': info['exits']}
+    except BaseException:
+        m.ssh_transport.remove(remote['id'])
+        raise
+
+
+def execute(action, data):
+    import manager as m
+    import hysteria_transport as hy
+    with locked():
+        config = m.load() if m.CONFIG.exists() else None
+        if action == 'setup':
+            if config:
+                raise ValueError('Server is already configured')
+            role = data.get('role')
+            if role == 'iran':
+                config = {'role': role, 'remotes': [], 'mappings': []}
+                m.save(config)
+            elif role == 'foreign':
+                assigned = dict(m.discover())
+                exits = []
+                for item in data.get('exits', []):
+                    ip = str(ipaddress.ip_address(item['ip']))
+                    if ip not in assigned:
+                        raise ValueError('Exit IP must be assigned to a network interface')
+                    exits.append({'id': secrets.token_hex(6), 'ip': ip, 'name': label(item['name'])})
+                if not exits:
+                    raise ValueError('Select at least one assigned exit')
+                if not (m.ETC / 'server.crt').exists():
+                    m.run(m.CORE, 'cert', '-dir', str(m.ETC))
+                backend = free_port(preferred=data.get('tls_port'))
+                config = {'role': role, 'listen': f'127.0.0.1:{backend}', 'exits': exits,
+                          'token': secrets.token_urlsafe(15), 'cert': str(m.ETC/'server.crt'),
+                          'key': str(m.ETC/'server.key'), 'ssh_port': free_port(preferred=data.get('ssh_port'))}
+                m.save(config)
+                try:
+                    m.ssh_transport.server(config)
+                except BaseException:
+                    m.CONFIG.unlink(missing_ok=True)
+                    subprocess.run(['systemctl', 'disable', '--now', m.SERVICE], check=False)
+                    raise
+            else:
+                raise ValueError('Choose Iran or foreign')
+            return {'message': 'Server role configured'}
+        if not config:
+            raise ValueError('Configure the server role first')
+        if action == 'add_remote':
+            return enroll(config, data['address'], data['token'], data['name'], data.get('protocol', 'ssh'))
+        if action == 'change_protocol':
+            remote = next(r for r in config['remotes'] if r['id'] == data['id'])
+            protocol = data['protocol']
+            if protocol not in [p['id'] for p in CATALOG] or not remote.get('endpoint'):
+                raise ValueError('Re-enroll legacy TLS connections with main IP and API key')
+            replacement = m.ssh_transport.connect(remote['endpoint'], remote['token'], secrets.token_hex(6), protocol)
+            try:
+                m.inventory(replacement)
+                replacement['name'] = remote['name']
+                config['remotes'][config['remotes'].index(remote)] = replacement
+                for mapping in config['mappings']:
+                    if mapping['remote_id'] == remote['id']:
+                        mapping['remote_id'] = replacement['id']
+                m.save(config)
+            except BaseException:
+                m.ssh_transport.remove(replacement['id'])
+                raise
+            m.ssh_transport.remove(remote['id'])
+            return {'message': 'Transport changed; local SOCKS ports preserved'}
+        if action in ('rename_remote', 'remove_remote'):
+            remote = next(r for r in config['remotes'] if r['id'] == data['id'])
+            if action == 'rename_remote':
+                remote['name'] = label(data['name'])
+            else:
+                config['remotes'].remove(remote)
+                config['mappings'] = [item for item in config['mappings'] if item['remote_id'] != remote['id']]
+            m.save(config)
+            if action == 'remove_remote' and remote.get('transport') in ('ssh', *hy.PROTOCOLS):
+                m.ssh_transport.remove(remote['id'])
+        elif action == 'add_mapping':
+            remote = next(r for r in config['remotes'] if r['id'] == data['remote_id'])
+            exits = m.inventory(remote)['exits']
+            if not any(e['id'] == data['exit_id'] for e in exits):
+                raise ValueError('Exit no longer exists on foreign server')
+            config['mappings'].append({'name': label(data['name']), 'listen': f"127.0.0.1:{number(data['port'])}",
+                                       'remote_id': remote['id'], 'exit_id': data['exit_id']})
+            m.save(config)
+        elif action in ('remove_mapping', 'rename_mapping'):
+            mapping = next(item for item in config['mappings'] if item['listen'] == data['listen'])
+            if action == 'remove_mapping':
+                config['mappings'].remove(mapping)
+            else:
+                mapping['name'] = label(data['name'])
+            m.save(config)
+        elif action == 'save_exits':
+            if config['role'] != 'foreign':
+                raise ValueError('Run on foreign server')
+            assigned, previous = dict(m.discover()), {e['ip']: e for e in config['exits']}
+            result = []
+            for item in data['exits']:
+                ip = str(ipaddress.ip_address(item['ip']))
+                if ip not in assigned:
+                    raise ValueError('Exit IP must be assigned on this server')
+                result.append({'id': previous.get(ip, {}).get('id', secrets.token_hex(6)), 'ip': ip, 'name': label(item['name'])})
+            config['exits'] = result
+            m.save(config)
+        elif action == 'enable_protocols':
+            if config['role'] != 'foreign':
+                raise ValueError('Enable protocols on the foreign server')
+            previous = copy.deepcopy(config)
+            ports = {key: number(value) for key, value in data.get('ports', {}).items()}
+            if any(key not in hy.PROTOCOLS for key in ports) or len(set(ports.values())) != len(ports):
+                raise ValueError('Use distinct UDP ports for supported protocols')
+            for protocol, port in ports.items():
+                if config.get('hysteria_ports', {}).get(protocol) != port:
+                    free_port('udp', port)
+            config['hysteria_ports'] = ports
+            if not config.get('ssh_port') or len(config['token']) != 20:
+                if len(config['token']) != 20:
+                    config.setdefault('legacy_tokens', []).append(config['token'])
+                    config['token'] = secrets.token_urlsafe(15)
+                config.setdefault('ssh_port', free_port())
+            try:
+                m.save(config)
+                m.ssh_transport.server(config)
+                hy.server(config)
+            except BaseException:
+                m.save(previous)
+                if previous.get('ssh_port') and len(previous['token']) == 20:
+                    m.ssh_transport.server(previous)
+                elif not previous.get('ssh_port'):
+                    subprocess.run(['systemctl', 'disable', '--now', 'poolbridge-ssh.service'], check=False, capture_output=True)
+                    (m.ssh_transport.UNITS / 'poolbridge-ssh.service').unlink(missing_ok=True)
+                hy.server(previous)
+                raise
+        elif action == 'key_info':
+            if config['role'] != 'foreign':
+                raise ValueError('Run on foreign server')
+            if len(config['token']) != 20 or not config.get('ssh_port'):
+                previous = copy.deepcopy(config)
+                if len(config['token']) != 20:
+                    config.setdefault('legacy_tokens', []).append(config['token'])
+                    config['token'] = secrets.token_urlsafe(15)
+                config.setdefault('ssh_port', free_port())
+                try:
+                    m.save(config)
+                    m.ssh_transport.server(config)
+                except BaseException:
+                    m.save(previous)
+                    raise
+            return secret_info(config)
+        elif action == 'restart':
+            m.ssh_transport.restore(config)
+            m.run('systemctl', 'restart', m.SERVICE)
+        elif action == 'update':
+            # Run independently of panel.service so updating the panel cannot kill its installer.
+            unit = 'poolbridge-update-' + secrets.token_hex(4)
+            m.run('systemd-run', '--unit', unit, '--collect', '--property=Type=exec',
+                  '/usr/local/bin/poolbridge', 'update')
+            return {'message': 'Update started. The panel will restart; inspect the update service log.', 'unit': unit}
+        elif action == 'uninstall':
+            if data.get('confirmation') != 'REMOVE':
+                raise ValueError('Type REMOVE to uninstall')
+            args = ['/usr/local/bin/poolbridge', 'uninstall'] + (['--purge'] if data.get('purge') else [])
+            m.run('systemd-run', '--unit', 'poolbridge-uninstall-' + secrets.token_hex(4), '--collect', *args)
+            return {'message': 'Uninstall started; panel will go offline'}
+        elif action == 'backup':
+            return {'filename': 'poolbridge-config-backup.json', 'content': json.dumps(config, ensure_ascii=False, indent=2),
+                    'message': 'Contains API keys. Certificates and SSH identities are not included; restore only on this installation.'}
+        elif action == 'restore':
+            restored = data['config']
+            if not isinstance(restored, dict) or restored.get('role') != config['role']:
+                raise ValueError('Restore must match the current role')
+            # Only restore core data. Never accept arbitrary certificate paths or managed SSH endpoints.
+            for field in ('cert', 'key', 'token', 'legacy_tokens', 'listen', 'ssh_port', 'hysteria_ports', 'remotes'):
+                if field in config:
+                    restored[field] = config[field]
+                else:
+                    restored.pop(field, None)
+            m.save(restored)
+        else:
+            raise ValueError('Unknown action')
+        return {'message': 'Changes saved'}

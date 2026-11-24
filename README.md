@@ -12,6 +12,8 @@
 
 </div>
 
+<div dir="rtl">
+
 ---
 
 ## شبکه‌ات را بر اساس خروجی بساز
@@ -19,6 +21,8 @@
 PoolBridge روی سرور ایران پورت‌های **SOCKS5 محلی** می‌سازد. هر پورت را به یک سرور خارج و یک IP خروجی مشخص وصل می‌کنی. 3x-ui / Xray از همان پورت استفاده می‌کند و PoolBridge اتصال مقصد را واقعاً با **IP انتخاب‌شدهٔ خارج** برقرار می‌کند.
 
 برای IPها اسم بگذار، چند خارج اضافه کن و برای هر مسیر نوع انتقال را انتخاب کن. مدیریت با ترمینال یا پنل فارسی HTTPS انجام می‌شود؛ فایل‌ها و تنظیمات 3x-ui تغییر نمی‌کنند.
+
+<div dir="ltr">
 
 ```mermaid
 flowchart LR
@@ -37,6 +41,8 @@ flowchart LR
     class X,Z gateway
     class F,E1,E2,E3 exit
 ```
+
+</div>
 
 نگاشت هر پورت جدا ذخیره می‌شود؛ این شکل ساختار نمونه را نشان می‌دهد. تغییر نام IP، شناسهٔ آن را عوض نمی‌کند. چند نگاشت می‌توانند از یک IP استفاده کنند و چند سرور خارج هم می‌توانند همزمان ثبت شوند.
 
@@ -91,9 +97,13 @@ Zero یک لایهٔ مدیریت انتقال بر پایهٔ **SSH استان�
 
 یک **Fine-grained GitHub token** برای `Javadjari/poolbridge` با دسترسی **Contents: Read-only** بساز. سپس روی هر سرور اجرا کن و توکن را در ورودی مخفی وارد کن:
 
+<div dir="ltr">
+
 ```bash
 sudo apt-get update && sudo apt-get install -y python3 ca-certificates && sudo python3 -c 'import getpass,urllib.request; t=getpass.getpass("GitHub token (Contents: read): "); r=urllib.request.Request("https://api.github.com/repos/Javadjari/poolbridge/contents/bootstrap.py?ref=main",headers={"Authorization":"Bearer "+t,"Accept":"application/vnd.github.raw+json","User-Agent":"PoolBridge-installer"}); exec(compile(urllib.request.urlopen(r,timeout=60).read(),"bootstrap.py","exec"),{"__name__":"__main__","BOOTSTRAP_TOKEN":t})'
 ```
+
+</div>
 
 نصب‌کننده آرشیو پروژه را از GitHub می‌گیرد، پوشه‌ها و پیش‌نیازها را آماده می‌کند، تست و ساخت هسته را اجرا می‌کند و سرویس‌ها و پنل را نصب می‌کند. دانلود یا clone دستی لازم نیست؛ لینک ناشناس `curl` برای ریپوی خصوصی کافی نیست.
 
@@ -116,11 +126,15 @@ sudo apt-get update && sudo apt-get install -y python3 ca-certificates && sudo p
 
 روی ایران اجرا کن:
 
+<div dir="ltr">
+
 ```bash
 curl --fail --max-time 30 --socks5-hostname 127.0.0.1:10801 https://api.ipify.org
 curl --fail --max-time 30 --socks5-hostname 127.0.0.1:10802 https://api.ipify.org
 curl --fail --max-time 30 --socks5-hostname 127.0.0.1:10803 https://api.ipify.org
 ```
+
+</div>
 
 هر پاسخ باید IP خروجی همان نگاشت باشد. IP اضافی باید روی رابط شبکه و در تنظیمات ارائه‌دهنده قابل استفاده باشد. IP پشت NAT حدس زده نمی‌شود؛ اگر ارائه‌دهنده همهٔ خروجی‌ها را به یک IP، SNAT کند، bind داخلی به‌تنهایی آن رفتار را تغییر نمی‌دهد.
 
@@ -129,9 +143,13 @@ curl --fail --max-time 30 --socks5-hostname 127.0.0.1:10803 https://api.ipify.or
 
 پوشهٔ کامل پروژه را روی سرور کپی کن، وارد آن شو و اجرا کن:
 
+<div dir="ltr">
+
 ```bash
 sudo bash install.sh
 ```
+
+</div>
 
 Go، Python، OpenSSH و ابزارهای شبکه در صورت نبودن نصب می‌شوند. SSH اصلی سیستم دست‌کاری نمی‌شود؛ PoolBridge سرویس SSH محدود و جداگانهٔ خودش را دارد. برای Deploy key فقط‌خواندنی، [راهنمای جایگزین](docs/PRIVATE-GITHUB.md) را ببین.
 
@@ -142,10 +160,14 @@ Go، Python، OpenSSH و ابزارهای شبکه در صورت نبودن نص
 
 پنل در نصب و آپدیت خودکار نصب می‌شود. **نشانی کامل، نام کاربری و رمز تصادفی بار اول** در ترمینال چاپ می‌شوند. نشانی شامل IP، پورت HTTPS و مسیر اختصاصی است.
 
+<div dir="ltr">
+
 ```bash
 sudo poolbridge panel info
 sudo poolbridge panel reset
 ```
+
+</div>
 
 از پنل می‌توان نقش سرور، خارج‌ها، IPها و نام خروجی‌ها، نگاشت‌ها، انتقال، تنظیمات ورود، پشتیبان، آپدیت و حذف نصب را مدیریت کرد. لاگ سرویس‌ها، وضعیت مسیرهای Zero و نمودار منابع میزبان هم همان‌جا دیده می‌شوند.
 
@@ -166,6 +188,8 @@ sudo poolbridge panel reset
 
 برای هر مسیر یک **SOCKS outbound** با آدرس `127.0.0.1` و پورت متناظر بساز:
 
+<div dir="ltr">
+
 ```json
 {
   "tag": "poolbridge-exit-a",
@@ -176,11 +200,17 @@ sudo poolbridge panel reset
 }
 ```
 
+</div>
+
 سپس در routing پنل، اینباند یا ترافیک دلخواه را به همین tag هدایت کن. خروجی مطابق نگاشت‌های نصب‌شده:
+
+<div dir="ltr">
 
 ```bash
 sudo poolbridge xray
 ```
+
+</div>
 
 [نمونهٔ چند خروجی و routing](examples/xray-outbounds.json) را با تنظیمات فعلی ادغام کن؛ کل کانفیگ پنل را جایگزین نکن. SOCKS محلی رمز ندارد و فقط روی loopback گوش می‌دهد. اگر 3x-ui داخل Docker باشد، `127.0.0.1` به همان کانتینر اشاره می‌کند؛ از شبکهٔ host یا network namespace مشترک استفاده کن.
 
@@ -190,6 +220,8 @@ sudo poolbridge xray
 
 برای ارتقا به 0.4، یک‌بار **خارج و سپس ایران** را آپدیت کن. بعد از آن انتخاب انتقال از ایران، تنظیمات لازمِ خارج را انجام می‌دهد. اتصال‌های قبلی خودکار به Zero تبدیل نمی‌شوند؛ از پنل انتخابش کن.
 
+<div dir="ltr">
+
 ```bash
 sudo poolbridge update             # دریافت از منبع GitHub ذخیره‌شده
 sudo poolbridge                    # منوی تعاملی
@@ -198,6 +230,8 @@ sudo poolbridge logs               # لاگ هسته و انتقال‌ها
 sudo poolbridge panel info         # نشانی پنل
 sudo poolbridge uninstall          # حذف برنامه؛ نگهداری تنظیمات و کلیدها
 ```
+
+</div>
 
 آپدیت پیش از توقف سرویس تست و با تنظیمات فعلی بررسی می‌شود. شکست راه‌اندازی نصب جدید، نسخه و تنظیمات قبلی را برمی‌گرداند. **آپدیت یا تغییر تنظیمات ممکن است نشست‌های فعال را قطع کند.** پشتیبان پنل شامل API key است و برای بازیابی روی همین نصب طراحی شده؛ انتقال کامل گواهی‌ها و کلیدها به میزبان دیگر نیست.
 
@@ -213,16 +247,24 @@ sudo poolbridge uninstall          # حذف برنامه؛ نگهداری تنظ
 
 روی خارج، لاگ کامل را بدون pager بگیر:
 
+<div dir="ltr">
+
 ```bash
 sudo journalctl --no-pager --full -o cat -u poolbridge-hysteria2 -u poolbridge-hysteria2-obfs --since '30 minutes ago' -n 100
 sudo ss -lunp
 ```
 
+</div>
+
 روی ایران:
+
+<div dir="ltr">
 
 ```bash
 sudo journalctl --no-pager --full -u 'poolbridge-link-*' --since '30 minutes ago' -n 100
 ```
+
+</div>
 
 پورت UDP پیام خطا را در فایروال میزبان و ارائه‌دهنده بررسی کن. `ss` فقط listener محلی را نشان می‌دهد؛ curl روی TCP سلامت UDP را نمی‌سنجد. در 0.4 انتخاب دوبارهٔ انتقال، تنظیمات sidecar را تطبیق می‌دهد؛ اگر آزمون مسیر موفق نشود، اتصال قبلی ایران جایگزین نمی‌شود.
 
@@ -263,12 +305,18 @@ sudo journalctl --no-pager --full -u 'poolbridge-link-*' --since '30 minutes ago
 
 تست‌های Ubuntu 22 و 24 شامل نصب از GitHub خصوصی، SOCKS واقعی، IP مبدأ، احراز هویت، گواهی اشتباه، چند اتصال Zero، قطع مسیر و بازیابی، فعال‌سازی خودکار Hysteria، اصلاح ACL قدیمی، محدودیت کنترل، پنل HTTPS، آپدیت، برگشت پس از شکست و حذف نصب هستند. race detector، Go vet و ساخت Linux amd64/arm64 هم در CI اجرا می‌شوند. این‌ها جای آزمون کیفیت مسیر ایران‌ـ‌خارج را نمی‌گیرند.
 
+<div dir="ltr">
+
 ```bash
 go test ./...
 go vet ./...
 python3 -m unittest discover -s tests -v
 bash -n install.sh
 ```
+
+</div>
+
+</div>
 
 <div align="center">
 

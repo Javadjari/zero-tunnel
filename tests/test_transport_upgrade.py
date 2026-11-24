@@ -2,6 +2,8 @@
 import copy
 from pathlib import Path
 import sys
+import subprocess
+import socket
 import unittest
 from unittest.mock import patch
 
@@ -10,9 +12,23 @@ import manager as m
 import ssh_transport as ssh
 import upgrade
 import backpack_transport as bp
+import operations as ops
 
 
 class TransportReadiness(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'Ubuntu listener semantics')
+    def test_listener_preflight_reuses_time_wait_but_rejects_active_listener(self):
+        with socket.socket() as server:
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            server.bind(('0.0.0.0', 0));server.listen()
+            port = server.getsockname()[1]
+            with self.assertRaises(ValueError): ops.free_port(preferred=port)
+            with socket.create_connection(('127.0.0.1', port)) as client:
+                accepted, _ = server.accept()
+                accepted.shutdown(socket.SHUT_RDWR);accepted.close()
+                self.assertEqual(client.recv(1), b'')
+        self.assertEqual(ops.free_port(preferred=port), port)
+
     def test_cold_ssh_forward_is_retried_until_authenticated(self):
         remote = {'id': 'a'*12, 'address': '127.0.0.1:12345'}
         with patch.object(m, 'inventory', side_effect=[ConnectionRefusedError(), ConnectionResetError(), {'exits': ['ok']}]) as check, patch.object(ssh.time, 'sleep'):
@@ -52,6 +68,19 @@ class TransportReadiness(unittest.TestCase):
 
 
 class BackPackBoundaries(unittest.TestCase):
+    def test_foreign_status_redacts_keys_and_rejects_unknown_links(self):
+        identifier, token = 'a'*12, 'x'*20
+        config = {'token': token, 'backpack_links': {identifier: {}}}
+        def run(args, **kwargs):
+            return subprocess.CompletedProcess(args, 0, stdout='ActiveState=active\nMemoryCurrent=1024\n' if args[0] == 'systemctl' else token+' '+bp.secret(token, identifier))
+        with patch.object(bp.subprocess, 'run', side_effect=run):
+            status = bp.status_foreign(config, identifier)
+        self.assertEqual(status['memory_bytes'], 1024)
+        self.assertNotIn(token, status['logs'])
+        self.assertNotIn(bp.secret(token, identifier), status['logs'])
+        with self.assertRaises(ValueError), patch.object(bp.subprocess, 'run') as command:
+            bp.status_foreign(config, 'b'*12)
+        command.assert_not_called()
     def test_callback_rejects_private_and_non_ip_targets(self):
         for value in ('127.0.0.1:50329', '169.254.169.254:50329', 'example.com:50329', '0.0.0.0:50329', '192.0.2.1:22'):
             with self.assertRaises(ValueError): bp.callback(value)

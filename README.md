@@ -158,3 +158,5 @@ Based on BackPack by Amin Mohammadi (AminMGMT)
 https://github.com/AminMGMT/BackPack
 
 [Hedioum و ساخت کم‌مصرف GPL-3.0](docs/HEDIOUM.md) · [فونت وزیر v30.1.0](https://github.com/rastikerdar/vazir-font/tree/v30.1.0) با [SIL OFL](scripts/web/fonts/OFL.txt).
+
+وضعیت و لاگ client BackPack خارج از **پنل ایران ← سرورهای خارج ← پروتکل ← وضعیت و لاگ client خارج** قابل دریافت است. درخواست فقط هنگام زدن دکمه اجرا می‌شود و کلیدها از متن لاگ حذف می‌شوند.

@@ -54,3 +54,5 @@ sudo systemctl show poolbridge.slice -p MemoryCurrent -p MemoryMax
 
 Based on BackPack by Amin Mohammadi (AminMGMT)
 https://github.com/AminMGMT/BackPack
+
+وضعیت و لاگ client BackPack خارج از **پنل ایران ← سرورهای خارج ← پروتکل ← وضعیت و لاگ client خارج** قابل دریافت است. درخواست فقط هنگام زدن دکمه اجرا می‌شود و کلیدها از متن لاگ حذف می‌شوند.

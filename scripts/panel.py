@@ -199,7 +199,7 @@ def settings_action(data):
 
 def start_job(action, data):
     allowed = {'setup', 'add_remote', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
-               'save_exits', 'hedioum_ports', 'key_info', 'check_remote', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings'}
+               'save_exits', 'hedioum_ports', 'key_info', 'check_remote', 'backpack_info', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings'}
     if action not in allowed:
         raise ValueError('Unknown action')
     with LOCK:

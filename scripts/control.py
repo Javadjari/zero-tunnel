@@ -46,7 +46,7 @@ def ensure_transport(protocol):
 
 
 def dispatch(request):
-    if isinstance(request, dict) and request.get('action') in ('backpack_apply', 'backpack_remove'):
+    if isinstance(request, dict) and request.get('action') in ('backpack_apply', 'backpack_remove', 'backpack_status'):
         import backpack_transport as bp
         import operations as ops
         apply = request['action'] == 'backpack_apply'
@@ -58,6 +58,8 @@ def dispatch(request):
             config = m.load()
             if config.get('role') != 'foreign':
                 raise ValueError('BackPack control requires foreign role')
+            if request['action'] == 'backpack_status':
+                return bp.status_foreign(config, request['id'])
             if apply:
                 m.run('systemctl', 'start', m.SERVICE, capture_output=True, timeout=15)
                 bp.apply_foreign(config, request['id'], request['callback'], request['mode'])

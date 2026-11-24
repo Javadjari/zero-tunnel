@@ -204,6 +204,23 @@ def remove_foreign(config, identifier):
     m.atomic_bytes(m.CONFIG, json.dumps(config).encode())
 
 
+def status_foreign(config, identifier):
+    identifier = ssh.remote_id(identifier)
+    if identifier not in config.get('backpack_links', {}):
+        raise ValueError('BackPack link is not registered on this foreign server')
+    unit = PREFIX+'client-'+identifier+'.service'
+    result = subprocess.run(['systemctl', 'show', '--property=ActiveState,SubState,MemoryCurrent,MemoryMax,NRestarts', unit],
+                            capture_output=True, text=True, timeout=5)
+    fields = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+    logs = subprocess.run(['journalctl', '-u', unit, '-n', '40', '--no-pager', '-o', 'short-iso'],
+                          capture_output=True, text=True, timeout=5).stdout[-12000:]
+    for value in [config['token'], secret(config['token'], identifier), *config.get('legacy_tokens', [])]:
+        if value: logs = logs.replace(value, '[redacted]')
+    return {'unit': unit, 'active': fields.get('ActiveState', 'unknown'), 'detail': fields.get('SubState', 'unknown'),
+            'memory_bytes': int(fields['MemoryCurrent']) if fields.get('MemoryCurrent', '').isdigit() else None,
+            'memory_max': fields.get('MemoryMax'), 'restarts': fields.get('NRestarts'), 'logs': logs}
+
+
 def restore(config):
     if config.get('role') == 'foreign':
         for identifier, value in config.get('backpack_links', {}).items():

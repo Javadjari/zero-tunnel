@@ -76,6 +76,10 @@ try:
         ops.execute('add_remote', {'name': 'BackPack test', 'address': '127.0.0.1:'+str(foreign['ssh_port']),
                                  'token': foreign['token'], 'protocol': 'backpack', 'backpack': {'callback': callback, 'mode': 'tcpmux'}})
         config = m.load();remote = config['remotes'][0]
+        status = ops.execute('backpack_info', {'id': remote['id']})
+        assert status['active'] == 'active', status
+        assert foreign['token'] not in json.dumps(status)
+        assert bp.secret(foreign['token'], remote['id']) not in json.dumps(status)
         ports = []
         for exit_ in foreign['exits']:
             port = ops.free_port();ports.append(port)

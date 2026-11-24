@@ -63,6 +63,10 @@ def free_port(protocol='tcp', preferred=None):
     for port in candidates:
         try:
             with socket.socket(socket.AF_INET, kind) as sock:
+                if protocol == 'tcp':
+                    # Match Go's listener semantics: TIME_WAIT is reusable and
+                    # must not be mistaken for a running listener after a switch.
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 sock.bind(('0.0.0.0', port))
                 return port
         except OSError:
@@ -139,6 +143,15 @@ def execute(action, data):
             raise ValueError('Configure the server role first')
         if action == 'add_remote':
             return enroll(config, data['address'], data['token'], data['name'], data.get('protocol', 'ssh'), data.get('backpack'))
+        if action == 'backpack_info':
+            if config['role'] != 'iran':
+                raise ValueError('Inspect BackPack from the Iran panel')
+            remote = next(r for r in config['remotes'] if r['id'] == data['id'])
+            if remote.get('transport') != 'backpack':
+                raise ValueError('Choose a BackPack connection')
+            progress('verify')
+            folder = m.ssh_transport.ETC/'ssh'/remote['id']
+            return m.ssh_transport.control_call(folder/'client.conf', {'action': 'backpack_status', 'id': remote['id']}, timeout=20)
         if action == 'check_remote':
             if config['role'] != 'iran':
                 raise ValueError('Check a registered connection on Iran')

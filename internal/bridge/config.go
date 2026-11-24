@@ -28,11 +28,13 @@ type Exit struct {
 	IP   string `json:"ip"`
 }
 type Remote struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Address     string `json:"address"`
-	Token       string `json:"token"`
-	Fingerprint string `json:"fingerprint"`
+	PoolAddresses []string `json:"pool_addresses,omitempty"`
+	pool          *zeroPool
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Address       string `json:"address"`
+	Token         string `json:"token"`
+	Fingerprint   string `json:"fingerprint"`
 }
 type Mapping struct {
 	Name     string `json:"name"`
@@ -125,6 +127,16 @@ func (c Config) Validate() error {
 			}
 			if err := validAddr(r.Address, false); err != nil {
 				return err
+			}
+			if len(r.PoolAddresses) > 8 {
+				return errors.New("Zero pool must contain at most eight addresses")
+			}
+			seen := map[string]bool{}
+			for _, address := range r.PoolAddresses {
+				if validAddr(address, true) != nil || seen[address] {
+					return errors.New("invalid or duplicate Zero loopback address")
+				}
+				seen[address] = true
 			}
 			pin, err := hex.DecodeString(r.Fingerprint)
 			if err != nil || len(pin) != 32 {

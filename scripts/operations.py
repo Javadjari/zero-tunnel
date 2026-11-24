@@ -11,7 +11,8 @@ import socket
 import subprocess
 
 CATALOG = [
-    {'id': 'ssh', 'name': 'SSH', 'recommended': True, 'network': 'TCP', 'description': 'اتصال فعلی؛ پایدار، با اتصال مجدد خودکار'},
+    {'id': 'zero', 'name': 'Zero · SSH Pool', 'recommended': True, 'network': 'TCP', 'description': 'چهار اتصال مستقل گرم؛ تقسیم جریان‌ها، پایش سلامت و بازیابی خودکار؛ بدون نیاز به UDP'},
+    {'id': 'ssh', 'name': 'SSH', 'recommended': False, 'network': 'TCP', 'description': 'یک اتصال SSH پایدار، با اتصال مجدد خودکار'},
     {'id': 'hysteria2', 'name': 'Hysteria 2 · QUIC', 'recommended': False, 'network': 'UDP', 'description': 'برای مسیر UDP سالم؛ قبل از انتخاب تست کن'},
     {'id': 'hysteria2-obfs', 'name': 'Hysteria 2 · Salamander', 'recommended': False, 'network': 'UDP', 'description': 'پوشاندن الگوی QUIC؛ عبور یا شناسایی‌نشدن تضمین نمی‌شود'}]
 
@@ -66,14 +67,14 @@ def secret_info(config):
             'hysteria_ports': config.get('hysteria_ports', {})}
 
 
-def enroll(config, address, token, name, protocol='ssh'):
+def enroll(config, address, token, name, protocol='zero', pool_size=4):
     import manager as m
     if config['role'] != 'iran' or len(config['remotes']) >= 64:
         raise ValueError('Only Iran servers can add up to 64 foreign connections')
     if protocol not in [p['id'] for p in CATALOG]:
         raise ValueError('Select a supported protocol')
     name = label(name)
-    remote = m.ssh_transport.connect(address, token, secrets.token_hex(6), protocol)
+    remote = m.ssh_transport.connect(address, token, secrets.token_hex(6), protocol, pool_size)
     try:
         info = m.inventory(remote)
         remote['name'] = name
@@ -126,13 +127,13 @@ def execute(action, data):
         if not config:
             raise ValueError('Configure the server role first')
         if action == 'add_remote':
-            return enroll(config, data['address'], data['token'], data['name'], data.get('protocol', 'ssh'))
+            return enroll(config, data['address'], data['token'], data['name'], data.get('protocol', 'zero'), data.get('pool_size', 4))
         if action == 'change_protocol':
             remote = next(r for r in config['remotes'] if r['id'] == data['id'])
             protocol = data['protocol']
             if protocol not in [p['id'] for p in CATALOG] or not remote.get('endpoint'):
                 raise ValueError('Re-enroll legacy TLS connections with main IP and API key')
-            replacement = m.ssh_transport.connect(remote['endpoint'], remote['token'], secrets.token_hex(6), protocol)
+            replacement = m.ssh_transport.connect(remote['endpoint'], remote['token'], secrets.token_hex(6), protocol, data.get('pool_size', 4))
             try:
                 m.inventory(replacement)
                 replacement['name'] = remote['name']
@@ -154,7 +155,7 @@ def execute(action, data):
                 config['remotes'].remove(remote)
                 config['mappings'] = [item for item in config['mappings'] if item['remote_id'] != remote['id']]
             m.save(config)
-            if action == 'remove_remote' and remote.get('transport') in ('ssh', *hy.PROTOCOLS):
+            if action == 'remove_remote' and remote.get('transport') in ('zero', 'ssh', *hy.PROTOCOLS):
                 m.ssh_transport.remove(remote['id'])
         elif action == 'add_mapping':
             remote = next(r for r in config['remotes'] if r['id'] == data['remote_id'])

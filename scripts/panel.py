@@ -151,7 +151,7 @@ def public_config(config):
     if not config:
         return None
     return {**{key: config.get(key) for key in ('role', 'listen', 'ssh_port', 'hysteria_ports', 'exits', 'mappings')},
-            'remotes': [{key: r.get(key) for key in ('id', 'name', 'address', 'endpoint', 'transport', 'hysteria_port')} for r in config.get('remotes', [])]}
+            'remotes': [{key: r.get(key) for key in ('id', 'name', 'address', 'endpoint', 'transport', 'hysteria_port', 'pool_size')} for r in config.get('remotes', [])]}
 
 
 def services(config):
@@ -159,7 +159,9 @@ def services(config):
     if config and config['role'] == 'foreign':
         units += ['poolbridge-ssh.service'] + [f'poolbridge-{p}.service' for p in config.get('hysteria_ports', {})]
     if config:
-        units += [f"poolbridge-link-{r['id']}.service" for r in config.get('remotes', []) if r.get('transport') in ('ssh', 'hysteria2', 'hysteria2-obfs')]
+        for r in config.get('remotes', []):
+            if r.get('transport') in ('zero', 'ssh', 'hysteria2', 'hysteria2-obfs'):
+                units += [f"poolbridge-link-{r['id']}" + (f'-{i}' if i else '') + '.service' for i in range(len(r.get('pool_addresses', [])) or 1)]
     result = subprocess.run(['systemctl', 'show', '--property=Id,ActiveState,SubState', *units], text=True, capture_output=True, timeout=8)
     statuses = []
     for block in result.stdout.strip().split('\n\n'):

@@ -90,6 +90,12 @@ func Run(c Config) error {
 		return err
 	}
 	listeners := []net.Listener{}
+	for i := range c.Remotes {
+		if len(c.Remotes[i].PoolAddresses) > 0 {
+			c.Remotes[i].pool = newZeroPool(c.Remotes[i].PoolAddresses)
+			go c.Remotes[i].pool.monitor(ctx, c.Remotes[i])
+		}
+	}
 	// Bind all listeners before serving; a collision must fail the whole service.
 	defer func() {
 		for _, l := range listeners {
@@ -231,7 +237,14 @@ func dialDestination(ctx context.Context, target string, source net.IP, allowPri
 }
 
 func openTunnel(remote Remote, exit, target string) (net.Conn, error) {
-	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+	if remote.pool != nil {
+		return remote.pool.open(remote, exit, target)
+	}
+	return openSingleTunnel(remote, exit, target, 15*time.Second)
+}
+
+func openSingleTunnel(remote Remote, exit, target string, timeout time.Duration) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
 	conn, err := tls.DialWithDialer(dialer, "tcp", remote.Address, PinnedTLS(remote.Fingerprint))
 	if err != nil {
 		return nil, err
@@ -242,7 +255,7 @@ func openTunnel(remote Remote, exit, target string) (net.Conn, error) {
 			conn.Close()
 		}
 	}()
-	conn.SetDeadline(time.Now().Add(20 * time.Second))
+	conn.SetDeadline(time.Now().Add(timeout))
 	// Origin-form CONNECT is private to this protocol; destination stays in a validated header.
 	req, err := http.NewRequest("CONNECT", "https://"+remote.Address+"/v1/tunnel", nil)
 	if err != nil {
@@ -267,7 +280,7 @@ func openTunnel(remote Remote, exit, target string) (net.Conn, error) {
 		return nil, err
 	}
 	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("remote rejected tunnel: HTTP %d", resp.StatusCode)
+		return nil, remoteTunnelError{resp.StatusCode}
 	}
 	conn.SetDeadline(time.Time{})
 	success = true

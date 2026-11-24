@@ -83,7 +83,7 @@ PermitTTY no
 PermitTunnel no
 PermitUserEnvironment no
 PermitUserRC no
-ForceCommand {CORE} ssh-info -config {ETC / 'config.json'}
+ForceCommand /usr/bin/python3 /usr/local/lib/poolbridge/control.py
 PrintMotd no
 PrintLastLog no
 ''')
@@ -139,7 +139,12 @@ def remote_id(value):
     return value
 
 
-def connect(address, token, identifier, protocol='ssh'):
+def connect(address, token, identifier, protocol='zero', pool_size=4):
+    if protocol not in ('zero', 'ssh', 'hysteria2', 'hysteria2-obfs'):
+        raise ValueError('Unsupported transport')
+    pool_size = int(pool_size)
+    if not 2 <= pool_size <= 8:
+        raise ValueError('Zero pool size must be 2..8')
     identifier = remote_id(identifier)
     host, p = endpoint(address)
     keys = material(token)
@@ -178,6 +183,11 @@ def connect(address, token, identifier, protocol='ssh'):
         except subprocess.CalledProcessError as error:
             raise ValueError('SSH connection failed: ' + error.stderr.strip()[:1000]) from None
         metadata = json.loads(response.stdout)
+        if protocol != 'ssh':
+            if metadata.get('control_version') == 1:
+                metadata = control_request(cfg, protocol)
+            elif protocol == 'zero' or protocol not in (metadata.get('hysteria_ports') or {}):
+                raise ValueError('Update the foreign server first: sudo poolbridge update (automatic setup requires control v1)')
         tls_port = int(metadata['tls_port'])
         pin = metadata['fingerprint']
         if not 1 <= tls_port <= 65535 or not re.fullmatch('[a-f0-9]{64}', pin):
@@ -185,12 +195,21 @@ def connect(address, token, identifier, protocol='ssh'):
         with socket.socket() as sock:
             sock.bind(('127.0.0.1', 0))
             local = sock.getsockname()[1]
-        if protocol not in ('ssh', 'hysteria2', 'hysteria2-obfs'):
-            raise ValueError('Unsupported transport')
         remote = {'id': identifier, 'transport': protocol, 'endpoint': f'[{host}]:{p}' if ':' in host else f'{host}:{p}',
                   'address': f'127.0.0.1:{local}', 'token': token, 'fingerprint': pin,
                   'tls_port': tls_port}
-        if protocol == 'ssh':
+        if protocol == 'zero':
+            sockets = []
+            try:
+                for _ in range(pool_size):
+                    sock = socket.socket(); sock.bind(('127.0.0.1', 0)); sockets.append(sock)
+                remote['pool_addresses'] = [f'127.0.0.1:{sock.getsockname()[1]}' for sock in sockets]
+            finally:
+                for sock in sockets: sock.close()
+            remote['address'] = remote['pool_addresses'][0]
+            remote['pool_size'] = pool_size
+            zero_link(remote)
+        elif protocol == 'ssh':
             link(remote)
         else:
             import hysteria_transport
@@ -200,27 +219,50 @@ def connect(address, token, identifier, protocol='ssh'):
             remote['hysteria_port'] = available[protocol]
             hysteria_transport.link(remote)
         # Starting systemd does not mean the authenticated forward is listening yet.
-        for _ in range(50):
+        # Verify pinned TLS AND API authentication, not merely the local socket.
+        import manager as m
+        for candidate in remote.get('pool_addresses', [remote['address']]):
             try:
-                with socket.create_connection(('127.0.0.1', local), timeout=0.2):
-                    return remote
-            except OSError:
-                time.sleep(0.2)
-        raise RuntimeError('SSH forwarding did not become ready. Check journalctl -u poolbridge-link-' + identifier)
+                m.inventory(dict(remote, address=candidate, pool_addresses=[], timeout=5))
+            except (OSError, ValueError) as error:
+                suffix = f' UDP {remote.get("hysteria_port")} on foreign server; inspect firewall/provider and poolbridge-{protocol}' if protocol.startswith('hysteria') else ' SSH/TCP path'
+                raise ValueError(f'Authenticated transport check failed ({type(error).__name__}). Check{suffix}. Previous connection preserved.') from None
+        return remote
     except BaseException:
         remove(identifier)
         raise
 
 
-def link(remote):
+def control_request(cfg, protocol):
+    result = subprocess.run(['/usr/bin/ssh', '-F', str(cfg), 'poolbridge', 'poolbridge-control-v1'],
+                            input=json.dumps({'action': 'ensure_transport', 'protocol': protocol})+'\n',
+                            capture_output=True, text=True, timeout=125)
+    try:
+        response = json.loads(result.stdout)
+    except ValueError:
+        raise ValueError('Foreign control request failed; verify SSH and update both servers') from None
+    if result.returncode or 'error' in response:
+        raise ValueError(response.get('error', 'Foreign control setup failed'))
+    return response
+
+
+def zero_link(remote):
+    addresses = remote.get('pool_addresses', [])
+    if not 2 <= len(addresses) <= 8 or len(set(addresses)) != len(addresses):
+        raise ValueError('Zero requires 2..8 independent loopback channels')
+    for i, address in enumerate(addresses):
+        link(dict(remote, address=address), channel=i)
+
+
+def link(remote, channel=0):
     identifier = remote_id(remote['id'])
     _, local = remote['address'].rsplit(':', 1)
     local, target = int(local), int(remote['tls_port'])
     if not 1 <= local <= 65535 or not 1 <= target <= 65535:
         raise ValueError('Invalid forwarding ports')
-    unit = f'poolbridge-link-{identifier}.service'
+    unit = f'poolbridge-link-{identifier}' + (f'-{channel}' if channel else '') + '.service'
     write(UNITS / unit, f'''[Unit]
-Description=PoolBridge persistent SSH connection {identifier}
+Description=PoolBridge persistent SSH connection {identifier} channel {channel}
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -241,9 +283,11 @@ WantedBy=multi-user.target
 
 def remove(identifier, keep_keys=False):
     identifier = remote_id(identifier)
-    unit = f'poolbridge-link-{identifier}.service'
-    subprocess.run(['systemctl', 'disable', '--now', unit], check=False, capture_output=True)
-    (UNITS / unit).unlink(missing_ok=True)
+    for suffix in [''] + [f'-{i}' for i in range(1, 8)]:
+        unit = f'poolbridge-link-{identifier}{suffix}.service'
+        if (UNITS / unit).exists():
+            subprocess.run(['systemctl', 'disable', '--now', unit], check=False, capture_output=True)
+            (UNITS / unit).unlink(missing_ok=True)
     command('systemctl', 'daemon-reload')
     if not keep_keys:
         shutil.rmtree(ETC / 'ssh' / identifier, ignore_errors=True)
@@ -255,7 +299,9 @@ def restore(config):
         server(config)
         hysteria_transport.server(config)
     for remote in config.get('remotes', []):
-        if remote.get('transport') == 'ssh':
+        if remote.get('transport') == 'zero':
+            zero_link(remote)
+        elif remote.get('transport') == 'ssh':
             link(remote)
         elif remote.get('transport') in hysteria_transport.PROTOCOLS:
             hysteria_transport.link(remote)
@@ -266,6 +312,7 @@ def uninstall():
     hysteria_transport.uninstall()
     for path in UNITS.glob('poolbridge-link-*.service'):
         identifier = path.name[len('poolbridge-link-'):-len('.service')]
+        identifier = identifier.split('-')[0]
         remove(identifier, keep_keys=True)
     subprocess.run(['systemctl', 'disable', '--now', SERVER], check=False, capture_output=True)
     (UNITS / SERVER).unlink(missing_ok=True)

@@ -16,8 +16,8 @@ import operations
 import hysteria_transport as hy
 
 config = m.load()
-config['hysteria_ports'] = {p: operations.free_port('udp') for p in hy.PROTOCOLS}
-assert len(set(config['hysteria_ports'].values())) == 2
+# The Iran-side enrollment must enable an absent foreign sidecar itself.
+config['hysteria_ports'] = {}
 m.save(config)
 hy.server(config)
 
@@ -75,13 +75,24 @@ def relay(remote):
             core.terminate(); core.wait(timeout=10)
 
 
-for protocol in hy.PROTOCOLS:
+for protocol in ('zero', *hy.PROTOCOLS):
     identifier = secrets.token_hex(6)
     remote = None
     try:
         remote = m.ssh_transport.connect('127.0.0.1:'+str(config['ssh_port']), config['token'], identifier, protocol)
+        config = m.load()
+        if protocol != 'zero':
+            assert protocol in config['hysteria_ports'], 'Foreign activation was not automatic'
         assert m.inventory(remote)['exits']
         relay(remote)
+        if protocol == 'zero':
+            assert len(remote['pool_addresses']) == 4
+            assert all(p['online'] for p in m.inventory(remote)['pool_health'])
+            subprocess.run(['systemctl', 'stop', f'poolbridge-link-{identifier}.service'], check=True)
+            health = m.inventory(remote)['pool_health']
+            assert not health[0]['online'] and all(p['online'] for p in health[1:]), health
+            relay(remote)  # Data still passes with one real SSH connection absent.
+            subprocess.run(['systemctl', 'start', f'poolbridge-link-{identifier}.service'], check=True)
         # Kill and restart the client; new API connections must recover.
         subprocess.run(['systemctl', 'kill', '--signal=KILL', f'poolbridge-link-{identifier}.service'], check=True)
         for _ in range(50):
@@ -92,7 +103,14 @@ for protocol in hy.PROTOCOLS:
                 time.sleep(0.3)
         else:
             raise AssertionError('QUIC client did not reconnect')
-        print(protocol+': authenticated inventory, SOCKS relay, source IP and reconnect passed.')
+        if protocol == 'zero':
+            for _ in range(50):
+                if all(p['online'] for p in m.inventory(remote)['pool_health']):
+                    break
+                time.sleep(0.3)
+            else:
+                raise AssertionError('Zero did not recover all warm paths')
+        print(protocol+': automatic foreign setup, authenticated inventory, SOCKS relay, source IP and reconnect passed.')
     except BaseException:
         subprocess.run(['journalctl', '-u', f'poolbridge-{protocol}', '-u', f'poolbridge-link-{identifier}', '-n', '80', '--no-pager'])
         raise

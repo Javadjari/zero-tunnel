@@ -24,7 +24,7 @@ config['exits'][0]['ip'] = next(ip for ip, _ in m.discover() if ':' not in ip)
 m.save(config)
 transport.server(config)
 identifier = secrets.token_hex(6)
-remote = transport.connect('127.0.0.1:19444', config['token'], identifier)
+remote = transport.connect('127.0.0.1:19444', config['token'], identifier, 'ssh')
 try:
     assert m.inventory(remote)['exits'][0]['id'] == 'test'
     # Legacy API keys continue working, including through the new transport.
@@ -34,6 +34,13 @@ try:
     response = subprocess.check_output(['/usr/bin/ssh', '-F', client, 'poolbridge', 'printf PWNED'], text=True)
     assert 'PWNED' not in response
     assert json.loads(response)['tls_port'] == 19443
+    # Control RPC does not accept shell commands, config paths, or extra fields.
+    for request in ({'action': 'shell', 'protocol': 'zero'},
+                    {'action': 'ensure_transport', 'protocol': 'zero', 'command': 'printf PWNED'}):
+        response = subprocess.run(['/usr/bin/ssh', '-F', client, 'poolbridge', 'poolbridge-control-v1'],
+                                  input=json.dumps(request)+'\n', text=True, capture_output=True, timeout=15)
+        assert response.returncode != 0
+        assert 'error' in json.loads(response.stdout)
     # Wrong keys must fail host verification/authentication.
     try:
         transport.connect('127.0.0.1:19444', secrets.token_urlsafe(15), secrets.token_hex(6))

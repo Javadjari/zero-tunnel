@@ -39,6 +39,8 @@ def install():
             os.close(fd)
             try:
                 shutil.copyfile(candidate, temporary)
+                if hashlib.sha256(Path(temporary).read_bytes()).hexdigest() != DIGESTS[arch]:
+                    raise ValueError('Existing Hedioum binary changed while copying; retry installation')
                 os.chmod(temporary, 0o755)
                 os.replace(temporary, BINARY)
             finally:

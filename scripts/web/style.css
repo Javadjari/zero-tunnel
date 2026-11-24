@@ -18,3 +18,5 @@ small,.stat small,.stat-label,.card-head small,.topology-caption,.legend,td smal
 @media(max-width:1150px){.health-strip{grid-template-columns:repeat(3,1fr);gap:18px}.health-indicator{grid-column:1/-1}.health-count{padding-right:12px}.stat-value{font-size:27px}.chart-tools{gap:10px}}
 @media(max-width:760px){.health-strip{padding:18px;gap:16px 8px}.health-count b{font-size:22px}.health-count small{font-size:10px}.health-indicator strong{font-size:13px}.health-indicator small{font-size:11px}.stat-label,.stat small{font-size:11px}.stat-value{font-size:27px}.card-head{flex-wrap:wrap}.chart-tools{width:100%;justify-content:space-between}.range-switch button{min-height:40px;padding:6px 12px}.top-actions button{font-size:10px}.live{font-size:10px}.protocol-card{padding:20px}.job-title strong{font-size:12px}.switch-flow{font-size:10px;gap:4px}.telemetry-note{align-items:flex-start}.health-count:last-child{padding-right:8px}}
 @media(prefers-reduced-motion:reduce){.request-progress:after,.job-track i{animation:none;width:100%;opacity:.65}.spinner{animation:none;border-top-color:var(--cyan)}}
+
+.resource-pending{height:5px;border-radius:4px;background:var(--line)}

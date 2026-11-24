@@ -26,6 +26,14 @@ def archive_bytes(entries):
 
 
 class BootstrapTests(unittest.TestCase):
+    def test_token_is_opaque_but_cannot_inject_headers(self):
+        token = 'v1.installation/opaque+token.' + 'a' * 500 + '=='
+        with patch.dict(b.os.environ, {'POOLBRIDGE_GITHUB_TOKEN': token}):
+            self.assertEqual(b.read_token(), token)
+        with patch.dict(b.os.environ, {'POOLBRIDGE_GITHUB_TOKEN': 'a' * 40 + '\r\nInjected: header'}):
+            with self.assertRaises(ValueError):
+                b.read_token()
+
     def test_safe_source_extraction(self):
         data = archive_bytes([('owner-repo-sha/install.sh', b'echo hello\n', tarfile.REGTYPE),
                               ('owner-repo-sha/go.mod', b'module test\n', tarfile.REGTYPE)])

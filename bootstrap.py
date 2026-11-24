@@ -108,7 +108,9 @@ def read_token():
         token = TOKEN_FILE.read_text().strip()
     if not token:
         token = getpass.getpass('GitHub token (this repository, Contents: read only): ').strip()
-    if not re.fullmatch(r'[A-Za-z0-9_-]{20,300}', token):
+    # GitHub tokens are opaque: installation tokens may contain dots or be long.
+    # Reject control/whitespace characters without assuming a prefix or alphabet.
+    if not isinstance(token, str) or not 20 <= len(token) <= 8192 or any(not 33 <= ord(c) <= 126 for c in token):
         raise ValueError('Invalid GitHub token format')
     return token
 

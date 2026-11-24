@@ -10,6 +10,7 @@ import ipaddress
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import socket
@@ -129,13 +130,35 @@ def setup():
         raise ValueError('Select 1 or 2')
 
 
+def pairing_host(config):
+    # The API listens on IPv4 by default. Never suggest a NAT/private exit as
+    # the externally reachable address; ask for the provider's public address.
+    default = None
+    for exit_ in config.get('exits', []):
+        ip = ipaddress.ip_address(exit_['ip'])
+        if ip.version == 4 and ip.is_global:
+            default = str(ip)
+            break
+    while True:
+        host = ask('Foreign reachable IP or hostname (without port) / آدرس قابل دسترس خارج', default)
+        if host:
+            try:
+                return str(ipaddress.ip_address(host.strip('[]')))
+            except ValueError:
+                try:
+                    dns = host.encode('idna').decode('ascii').rstrip('.')
+                    labels = dns.split('.')
+                    if len(dns) <= 253 and all(re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?', label) for label in labels):
+                        return dns
+                except UnicodeError:
+                    pass
+        print('Enter the reachable server IP or hostname, without https:// or a port. / آدرس را وارد کن؛ پورت یا https:// ننویس.')
+
+
 def pairing(config):
     if config['role'] != 'foreign':
         raise ValueError('Pairing information is generated on the foreign server')
-    host = ask('Foreign reachable IP or hostname (without port)')
-    if not host or any(c in host for c in '\r\n/ @'):
-        raise ValueError('Invalid host')
-    host = host.strip('[]')
+    host = pairing_host(config)
     portnum = config['listen'].rsplit(':', 1)[1]
     address = f'[{host}]:{portnum}' if ':' in host else f'{host}:{portnum}'
     der = ssl.PEM_cert_to_DER_cert(Path(config['cert']).read_text())

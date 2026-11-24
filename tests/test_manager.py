@@ -1,6 +1,8 @@
 import base64
 import importlib.util
 import json
+import io
+from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
@@ -12,6 +14,26 @@ spec.loader.exec_module(m)
 
 
 class ManagerTests(unittest.TestCase):
+    def test_pairing_blank_input_uses_public_exit_and_prints_valid_code(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cert = Path(folder) / 'server.crt'
+            cert.write_text('test certificate')
+            config = {'role': 'foreign', 'listen': '0.0.0.0:9443',
+                      'token': 'k' * 40, 'cert': str(cert),
+                      'exits': [{'ip': '10.0.0.2'}, {'ip': '8.8.8.8'}]}
+            output = io.StringIO()
+            with patch('builtins.input', return_value='') as prompt, patch.object(m.ssl, 'PEM_cert_to_DER_cert', return_value=b'certificate'), redirect_stdout(output):
+                m.pairing(config)
+            self.assertIn('[8.8.8.8]', prompt.call_args.args[0])
+            code = next(line for line in output.getvalue().splitlines() if line.startswith('PB1.'))
+            self.assertEqual(m.parse_pairing(code)['address'], '8.8.8.8:9443')
+
+    def test_pairing_nat_without_public_ip_reprompts_instead_of_exiting(self):
+        config = {'exits': [{'ip': '10.0.0.2'}]}
+        with patch('builtins.input', side_effect=['', 'https://vpn.example.com:9443', 'vpn.example.com']) as prompt, redirect_stdout(io.StringIO()):
+            self.assertEqual(m.pairing_host(config), 'vpn.example.com')
+        self.assertEqual(prompt.call_count, 3)
+
     def test_pairing_validation(self):
         remote = {'address': '[2001:db8::1]:9443', 'token': 'a'*40, 'fingerprint': 'b'*64}
         value = 'PB1.' + base64.urlsafe_b64encode(json.dumps(remote).encode()).decode()

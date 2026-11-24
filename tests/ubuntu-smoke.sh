@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Destructive only to PoolBridge's own installation. Intended for disposable CI runners.
+set -Eeuo pipefail
+cd "$(dirname "$0")/.."
+bash install.sh --no-setup
+/usr/local/lib/poolbridge/poolbridge-core cert -dir /etc/poolbridge
+python3 - <<'PY'
+import json, os, secrets
+config = {
+    'role': 'foreign', 'listen': '127.0.0.1:19443', 'token': secrets.token_urlsafe(32),
+    'cert': '/etc/poolbridge/server.crt', 'key': '/etc/poolbridge/server.key',
+    'exits': [{'id': 'test', 'name': 'test', 'ip': '10.0.0.2'}]
+}
+with open('/etc/poolbridge/config.json', 'w') as f:
+    json.dump(config, f)
+os.chmod('/etc/poolbridge/config.json', 0o600)
+PY
+systemctl start poolbridge
+sleep 2
+systemctl is-active --quiet poolbridge
+before="$(sha256sum /etc/poolbridge/config.json)"
+poolbridge update --source "$PWD"
+[[ "$before" == "$(sha256sum /etc/poolbridge/config.json)" ]]
+systemctl is-active --quiet poolbridge
+# Occupied port: manager must restore the previous config and restart the old service.
+python3 - <<'PY'
+import importlib.util, socket
+spec = importlib.util.spec_from_file_location('manager', '/usr/local/lib/poolbridge/manager.py')
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+old = m.CONFIG.read_bytes()
+with socket.socket() as listener:
+    listener.bind(('127.0.0.1', 0))
+    listener.listen()
+    new = m.load()
+    new['listen'] = '127.0.0.1:' + str(listener.getsockname()[1])
+    try:
+        m.save(new)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError('Expected failed service startup')
+assert m.CONFIG.read_bytes() == old
+PY
+systemctl is-active --quiet poolbridge
+poolbridge uninstall
+[[ -f /etc/poolbridge/config.json ]]
+[[ ! -f /etc/systemd/system/poolbridge.service ]]
+bash install.sh --no-setup
+systemctl is-active --quiet poolbridge
+poolbridge uninstall --purge
+[[ ! -e /etc/poolbridge ]]

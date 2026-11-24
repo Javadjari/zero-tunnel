@@ -1,0 +1,26 @@
+{
+  "outbounds": [
+    {
+      "tag": "exit-one",
+      "protocol": "socks",
+      "settings": { "servers": [{ "address": "127.0.0.1", "port": 10801 }] }
+    },
+    {
+      "tag": "exit-two",
+      "protocol": "socks",
+      "settings": { "servers": [{ "address": "127.0.0.1", "port": 10802 }] }
+    },
+    {
+      "tag": "exit-three",
+      "protocol": "socks",
+      "settings": { "servers": [{ "address": "127.0.0.1", "port": 10803 }] }
+    }
+  ],
+  "routing": {
+    "rules": [
+      { "type": "field", "inboundTag": ["YOUR-INBOUND-TAG-1"], "network": "tcp", "outboundTag": "exit-one" },
+      { "type": "field", "inboundTag": ["YOUR-INBOUND-TAG-2"], "network": "tcp", "outboundTag": "exit-two" },
+      { "type": "field", "inboundTag": ["YOUR-INBOUND-TAG-3"], "network": "tcp", "outboundTag": "exit-three" }
+    ]
+  }
+}

@@ -1,0 +1,26 @@
+name: test
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  ubuntu:
+    strategy:
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: false
+      - run: go test -race ./...
+      - run: go vet ./...
+      - run: python3 -m unittest discover -s tests -v
+      - run: bash -n install.sh
+      - name: Install, configure, update, rollback, uninstall
+        run: sudo env "PATH=$PATH" bash tests/ubuntu-smoke.sh
+      - name: Cross compile
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dist/poolbridge-linux-amd64 ./cmd/poolbridge
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o dist/poolbridge-linux-arm64 ./cmd/poolbridge

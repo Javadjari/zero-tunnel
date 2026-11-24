@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 077
+
+ROOT=/usr/local/lib/poolbridge
+CONFIG=/etc/poolbridge/config.json
+SERVICE=/etc/systemd/system/poolbridge.service
+REPO=''
+REF=main
+UPDATE=0
+NO_SETUP=0
+SOURCE="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+TEMP=''
+cleanup() { if [[ -n "$TEMP" && -d "$TEMP" ]]; then rm -rf -- "$TEMP"; fi; }
+trap cleanup EXIT
+while (($#)); do
+    case "$1" in
+        --repo) REPO="${2:?Repository URL required}"; shift 2 ;;
+        --ref) REF="${2:?Git ref required}"; shift 2 ;;
+        --update) UPDATE=1; shift ;;
+        --no-setup) NO_SETUP=1; shift ;;
+        *) echo "Unknown option: $1" >&2; exit 1 ;;
+    esac
+done
+[[ $EUID -eq 0 ]] || { echo 'Run: sudo bash install.sh' >&2; exit 1; }
+[[ -f /etc/os-release ]] || { echo 'Ubuntu is required.' >&2; exit 1; }
+. /etc/os-release
+[[ "$ID" == ubuntu && ( "$VERSION_ID" == 22.04 || "$VERSION_ID" == 24.04 ) ]] || {
+    echo 'Supported systems: Ubuntu 22.04 and 24.04.' >&2; exit 1;
+}
+command -v systemctl >/dev/null || { echo 'systemd is required.' >&2; exit 1; }
+packages=()
+command -v go >/dev/null || packages+=(golang-go)
+command -v python3 >/dev/null || packages+=(python3)
+command -v ip >/dev/null || packages+=(iproute2)
+command -v git >/dev/null || packages+=(git)
+[[ -s /etc/ssl/certs/ca-certificates.crt ]] || packages+=(ca-certificates)
+if ((${#packages[@]})); then
+    apt-get update
+    DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${packages[@]}"
+fi
+TEMP="$(mktemp -d /tmp/poolbridge-install.XXXXXXXX)"
+if [[ -n "$REPO" ]]; then
+    [[ "$REPO" == https://* || "$REPO" =~ ^git@[^:]+:.+ ]] || { echo 'Use HTTPS or an SSH Git URL (git@host:owner/repo.git).' >&2; exit 1; }
+    python3 - "$REPO" <<'PY'
+import sys, urllib.parse
+url = sys.argv[1]
+if url.startswith('https://') and urllib.parse.urlsplit(url).username is not None:
+    sys.exit('Do not embed credentials in repository URLs. Use a credential helper or SSH deploy key.')
+PY
+    git clone --depth 1 --branch "$REF" -- "$REPO" "$TEMP/source"
+    # Always execute the installer from the new source, including new service/manager logic.
+    python3 - "$TEMP/source/.poolbridge-origin.json" "$REPO" "$REF" <<'PY'
+import json, sys
+with open(sys.argv[1], 'w') as f:
+    json.dump({'repo': sys.argv[2], 'ref': sys.argv[3]}, f)
+PY
+    args=(--no-setup)
+    ((UPDATE)) && args+=(--update)
+    bash "$TEMP/source/install.sh" "${args[@]}"
+    if ((!UPDATE && !NO_SETUP)); then /usr/local/bin/poolbridge setup; fi
+    exit 0
+fi
+[[ -f "$SOURCE/go.mod" && -f "$SOURCE/scripts/manager.py" ]] || {
+    echo 'Run this script from a complete project checkout, or pass --repo URL.' >&2; exit 1;
+}
+mkdir -p "$TEMP/stage/source"
+cp -a "$SOURCE/." "$TEMP/stage/source/"
+rm -rf -- "$TEMP/stage/source/.git" "$TEMP/stage/source/dist"
+if [[ ! -f "$TEMP/stage/source/.poolbridge-origin.json" && -f "$ROOT/source/.poolbridge-origin.json" ]]; then
+    cp "$ROOT/source/.poolbridge-origin.json" "$TEMP/stage/source/"
+fi
+VERSION="$(tr -d '\r\n' < "$SOURCE/VERSION")"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([a-zA-Z0-9.-]*)$ ]] || { echo 'Invalid VERSION'; exit 1; }
+(
+    cd "$TEMP/stage/source"
+    export CGO_ENABLED=0
+    go test ./...
+    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$TEMP/stage/poolbridge-core" ./cmd/poolbridge
+    python3 -m unittest discover -s tests -p 'test_*.py'
+)
+install -m 0755 "$SOURCE/scripts/manager.py" "$TEMP/stage/manager.py"
+"$TEMP/stage/poolbridge-core" version
+# Check compatibility with the live configuration before stopping the running daemon.
+if [[ -f "$CONFIG" ]]; then "$TEMP/stage/poolbridge-core" check -config "$CONFIG"; fi
+install -d -m 0700 /etc/poolbridge
+cat > "$TEMP/service" <<'UNIT'
+[Unit]
+Description=PoolBridge TLS multi-IP SOCKS5 tunnel
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/poolbridge/poolbridge-core serve -config /etc/poolbridge/config.json
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=131072
+TimeoutStopSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+cat > "$TEMP/launcher" <<'SH'
+#!/bin/sh
+exec python3 /usr/local/lib/poolbridge/manager.py "$@"
+SH
+HAD_ROOT=0
+WAS_ACTIVE=0
+systemctl is-active --quiet poolbridge.service && WAS_ACTIVE=1
+[[ ! -e "$ROOT" ]] || HAD_ROOT=1
+mkdir -p /usr/local/lib
+[[ ! -e "$SERVICE" ]] || cp -a "$SERVICE" "$TEMP/previous.service"
+[[ ! -e /usr/local/bin/poolbridge ]] || cp -a /usr/local/bin/poolbridge "$TEMP/previous.launcher"
+rollback() {
+    trap - ERR
+    echo 'Installation failed; restoring previous version.' >&2
+    systemctl stop poolbridge.service || true
+    rm -rf -- "$ROOT"
+    if ((HAD_ROOT)); then cp -a "$TEMP/previous" "$ROOT"; fi
+    if [[ -f "$TEMP/previous.service" ]]; then cp -a "$TEMP/previous.service" "$SERVICE"; else rm -f -- "$SERVICE"; fi
+    if [[ -f "$TEMP/previous.launcher" ]]; then cp -a "$TEMP/previous.launcher" /usr/local/bin/poolbridge; else rm -f -- /usr/local/bin/poolbridge; fi
+    systemctl daemon-reload
+    if ((WAS_ACTIVE)); then systemctl start poolbridge.service; fi
+    exit 1
+}
+if ((HAD_ROOT)); then cp -a "$ROOT" "$TEMP/previous"; fi
+trap rollback ERR
+if ((WAS_ACTIVE)); then systemctl stop poolbridge.service; fi
+mkdir -p "$ROOT"
+cp -a "$TEMP/stage/." "$ROOT/"
+install -m 0644 "$TEMP/service" "$SERVICE"
+install -m 0755 "$TEMP/launcher" /usr/local/bin/poolbridge
+systemctl daemon-reload
+if [[ -f "$CONFIG" ]]; then
+    systemctl enable poolbridge.service
+    systemctl restart poolbridge.service
+    sleep 2
+    systemctl is-active --quiet poolbridge.service
+fi
+trap - ERR
+echo "PoolBridge $VERSION installed. Manage with: sudo poolbridge"
+if ((!UPDATE && !NO_SETUP)) && [[ ! -f "$CONFIG" ]]; then /usr/local/bin/poolbridge setup; fi

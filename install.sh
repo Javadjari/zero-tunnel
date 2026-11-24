@@ -116,6 +116,7 @@ for unit_path in "${owned_units[@]}"; do
     [[ -f "$unit_path" ]] || continue
     cp -a "$unit_path" "$TEMP/previous.units/"
     if systemctl is-active --quiet "$(basename "$unit_path")"; then basename "$unit_path" >> "$TEMP/active.units"; fi
+    if systemctl is-enabled --quiet "$(basename "$unit_path")"; then basename "$unit_path" >> "$TEMP/enabled.units"; fi
 done
 rollback() {
     trap - ERR
@@ -142,11 +143,17 @@ rollback() {
     if [[ -f "$TEMP/previous.panel.json" ]]; then cp -a "$TEMP/previous.panel.json" /etc/poolbridge/panel.json; else rm -f /etc/poolbridge/panel.json; fi
     if [[ -f "$TEMP/previous.slice" ]]; then cp -a "$TEMP/previous.slice" /etc/systemd/system/poolbridge.slice; else rm -f /etc/systemd/system/poolbridge.slice; fi
     systemctl daemon-reload
-    if ((WAS_ACTIVE)); then systemctl reset-failed poolbridge.service; systemctl start poolbridge.service; fi
-    if [[ -f "$TEMP/active.units" ]]; then
-        while IFS= read -r previous_unit; do systemctl reset-failed "$previous_unit"; systemctl start "$previous_unit"; done < "$TEMP/active.units"
+    if ((WAS_ACTIVE)); then systemctl reset-failed poolbridge.service || true; systemctl start poolbridge.service || true; fi
+    if [[ -f "$TEMP/enabled.units" ]]; then
+        while IFS= read -r previous_unit; do systemctl enable "$previous_unit" || true; done < "$TEMP/enabled.units"
     fi
-    if ((PANEL_ACTIVE)); then systemctl start poolbridge-panel.service; fi
+    if [[ -f "$TEMP/active.units" ]]; then
+        while IFS= read -r previous_unit; do
+            systemctl reset-failed "$previous_unit" || true
+            systemctl start "$previous_unit" || true
+        done < "$TEMP/active.units"
+    fi
+    if ((PANEL_ACTIVE)); then systemctl start poolbridge-panel.service || true; fi
     exit 1
 }
 if ((HAD_ROOT)); then cp -a "$ROOT" "$TEMP/previous"; fi

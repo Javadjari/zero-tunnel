@@ -18,6 +18,20 @@ jobs:
       - run: go vet ./...
       - run: python3 -m unittest discover -s tests -v
       - run: bash -n install.sh
+      - name: Cache pinned Hedioum component for disposable smoke tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p /tmp/poolbridge-component
+          gh release download hedioum-v0.11.1-pb1 --repo "$GITHUB_REPOSITORY" --pattern hedioum-linux-amd64 --dir /tmp/poolbridge-component
+          python3 - <<'PY'
+          import sys, pathlib
+          sys.path.insert(0, 'scripts')
+          import hedioum_transport as hd
+          assert hd.file_hash(pathlib.Path('/tmp/poolbridge-component/hedioum-linux-amd64')) == hd.DIGESTS['amd64']
+          PY
+          sudo install -d -m 700 /var/cache/poolbridge
+          sudo install -m 600 /tmp/poolbridge-component/hedioum-linux-amd64 /var/cache/poolbridge/hedioum-v0.11.1-pb1-linux-amd64
       - name: Download and install source directly from private GitHub
         env:
           POOLBRIDGE_GITHUB_TOKEN: ${{ github.token }}

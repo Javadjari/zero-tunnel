@@ -37,7 +37,7 @@ class HedioumBoundaries(unittest.TestCase):
             return MagicMock()
         with patch.object(hd.subprocess, 'run'), patch.object(hd.socket, 'create_connection', side_effect=connect):
             with self.assertRaisesRegex(ValueError, 'foreign TCP unreachable: 50319') as error:
-                hd.probe(remote)
+                hd.full_probe(remote)
         self.assertNotIn('secret', str(error.exception))
 
     def test_each_exit_has_its_own_binding_and_secret(self):

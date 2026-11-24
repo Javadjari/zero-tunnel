@@ -1,0 +1,12 @@
+[Unit]
+Description=PoolBridge resource budget (keeps memory outside the tunnel group available)
+
+[Slice]
+MemoryAccounting=yes
+MemoryHigh=35%
+MemoryMax=45%
+CPUAccounting=yes
+CPUWeight=20
+IOAccounting=yes
+IOWeight=20
+TasksMax=1024

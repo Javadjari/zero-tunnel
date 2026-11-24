@@ -40,6 +40,7 @@ def material(token):
 def start(unit):
     command('systemctl', 'daemon-reload')
     command('systemctl', 'enable', unit)
+    command('systemctl', 'reset-failed', unit)
     command('systemctl', 'restart', unit)
     time.sleep(1)
     command('systemctl', 'is-active', '--quiet', unit)
@@ -100,6 +101,7 @@ Restart=always
 RestartSec=3
 KillMode=control-group
 UMask=0077
+Slice=poolbridge.slice
 [Install]
 WantedBy=multi-user.target
 ''', 0o644)
@@ -307,6 +309,7 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 UMask=0077
+Slice=poolbridge.slice
 [Install]
 WantedBy=multi-user.target
 ''', 0o644)

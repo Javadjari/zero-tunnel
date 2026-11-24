@@ -1,5 +1,6 @@
 """Host counters and authenticated tunnel probes. Host traffic is not billing data."""
 from collections import deque
+from contextlib import closing
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -19,10 +20,10 @@ class Monitor:
         self.remotes = {}
         self.previous = None
         self.stop = threading.Event()
-        self.pool = ThreadPoolExecutor(max_workers=4)
+        self.pool = ThreadPoolExecutor(max_workers=2)
         self.pending = {}
         try:
-            with sqlite3.connect(str(directory / 'metrics.sqlite3')) as database:
+            with closing(sqlite3.connect(str(directory / 'metrics.sqlite3'))) as database, database:
                 database.execute('CREATE TABLE IF NOT EXISTS samples (time REAL PRIMARY KEY, payload TEXT NOT NULL)')
                 rows = database.execute('SELECT payload FROM samples ORDER BY time DESC LIMIT 180').fetchall()
                 self.history.extend(json.loads(row[0]) for row in reversed(rows))
@@ -66,7 +67,9 @@ class Monitor:
         import manager as m
         started = time.monotonic()
         try:
-            info = m.inventory(dict(remote, timeout=5))
+            # Reuse warm native SOCKS listeners; never launch a vendor process
+            # or create a transient systemd unit during periodic monitoring.
+            info = m.inventory(dict(remote, timeout=5, lightweight=True))
             return {'online': True, 'latency_ms': round((time.monotonic()-started)*1000), 'checked_at': time.time(), **info}
         except Exception as error:
             message = str(error)[:450] if isinstance(error, ValueError) else 'API unreachable; inspect tunnel logs'
@@ -81,7 +84,7 @@ class Monitor:
                 sample = self.sample()
                 with self.lock:
                     self.history.append(sample)
-                with sqlite3.connect(str(self.directory / 'metrics.sqlite3'), timeout=2) as database:
+                with closing(sqlite3.connect(str(self.directory / 'metrics.sqlite3'), timeout=2)) as database, database:
                     database.execute('INSERT OR REPLACE INTO samples VALUES (?, ?)', (sample['time'], json.dumps(sample)))
                     database.execute('DELETE FROM samples WHERE time < ?', (time.time()-7*86400,))
                 if m.CONFIG.exists():
@@ -92,6 +95,9 @@ class Monitor:
                         port = config['listen'].rsplit(':', 1)[1]
                         remotes = [{'id': 'local', 'address': '127.0.0.1:'+port, 'token': config['token'], 'fingerprint': hashlib.sha256(der).hexdigest()}]
                     valid = {r['id'] for r in remotes}
+                    for identifier in list(self.pending):
+                        if identifier not in valid:
+                            self.pending.pop(identifier).cancel()
                     with self.lock:
                         self.remotes = {key: value for key, value in self.remotes.items() if key in valid}
                     for remote in remotes:

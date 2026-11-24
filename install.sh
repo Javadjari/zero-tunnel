@@ -107,6 +107,7 @@ mkdir -p /usr/local/lib
 [[ ! -e /usr/local/bin/poolbridge ]] || cp -a /usr/local/bin/poolbridge "$TEMP/previous.launcher"
 [[ ! -e /etc/systemd/system/poolbridge-panel.service ]] || cp -a /etc/systemd/system/poolbridge-panel.service "$TEMP/previous.panel.service"
 [[ ! -e /etc/poolbridge/panel.json ]] || cp -a /etc/poolbridge/panel.json "$TEMP/previous.panel.json"
+[[ ! -e /etc/systemd/system/poolbridge.slice ]] || cp -a /etc/systemd/system/poolbridge.slice "$TEMP/previous.slice"
 rollback() {
     trap - ERR
     echo 'Installation failed; restoring previous version.' >&2
@@ -123,6 +124,7 @@ rollback() {
         rm -f /etc/systemd/system/poolbridge-panel.service
     fi
     if [[ -f "$TEMP/previous.panel.json" ]]; then cp -a "$TEMP/previous.panel.json" /etc/poolbridge/panel.json; else rm -f /etc/poolbridge/panel.json; fi
+    if [[ -f "$TEMP/previous.slice" ]]; then cp -a "$TEMP/previous.slice" /etc/systemd/system/poolbridge.slice; else rm -f /etc/systemd/system/poolbridge.slice; fi
     systemctl daemon-reload
     if ((WAS_ACTIVE)); then systemctl reset-failed poolbridge.service; systemctl start poolbridge.service; fi
     if ((PANEL_ACTIVE)); then systemctl start poolbridge-panel.service; fi
@@ -134,6 +136,7 @@ if ((WAS_ACTIVE)); then systemctl stop poolbridge.service; fi
 mkdir -p "$ROOT"
 cp -a "$TEMP/stage/." "$ROOT/"
 install -m 0644 "$TEMP/service" "$SERVICE"
+install -m 0644 "$SOURCE/scripts/poolbridge.slice" /etc/systemd/system/poolbridge.slice
 install -m 0755 "$TEMP/launcher" /usr/local/bin/poolbridge
 systemctl daemon-reload
 if [[ -f "$CONFIG" ]]; then

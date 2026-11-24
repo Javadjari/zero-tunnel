@@ -141,6 +141,13 @@ def execute(action, data):
             raise ValueError('Configure the server role first')
         if action == 'add_remote':
             return enroll(config, data['address'], data['token'], data['name'], data.get('protocol', 'zero'), data.get('pool_size', 4))
+        if action == 'check_remote':
+            if config['role'] != 'iran':
+                raise ValueError('Check a registered connection on Iran')
+            remote = next(r for r in config['remotes'] if r['id'] == data['id'])
+            progress('verify')
+            info = m.inventory(dict(remote, timeout=20))
+            return {'message': 'No mapped Hedioum exits; control API responded.' if info.get('native_check') == 'idle' else 'Authenticated transport check passed. This is not a bandwidth test.'}
         if action == 'change_protocol':
             remote = next(r for r in config['remotes'] if r['id'] == data['id'])
             protocol = data['protocol']
@@ -284,6 +291,7 @@ def execute(action, data):
             m.run('systemctl', 'reset-failed', *sorted(set(units)))
             template = (m.SOURCE / 'scripts' / 'poolbridge.service').read_text()
             m.ssh_transport.write(m.ssh_transport.UNITS / m.SERVICE, template, 0o644)
+            m.ssh_transport.write(m.ssh_transport.UNITS / 'poolbridge.slice', (m.SOURCE / 'scripts/poolbridge.slice').read_text(), 0o644)
             m.run('systemctl', 'daemon-reload')
             # Force regeneration even when a vendor unit is active but unhealthy.
             for path in m.ssh_transport.UNITS.glob('poolbridge-hedioum-*.service'):

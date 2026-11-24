@@ -106,8 +106,11 @@ StartLimitIntervalSec=0
 ExecStart=/usr/bin/python3 /usr/local/lib/poolbridge/panel.py serve
 Restart=always
 RestartSec=3
-KillMode=process
+KillMode=control-group
 UMask=0077
+Slice=poolbridge.slice
+MemoryHigh=128M
+MemoryMax=192M
 [Install]
 WantedBy=multi-user.target
 ''', 0o644)
@@ -151,7 +154,7 @@ def public_config(config):
     if not config:
         return None
     return {**{key: config.get(key) for key in ('role', 'listen', 'ssh_port', 'hysteria_ports', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'exits', 'mappings')},
-            'remotes': [{key: r.get(key) for key in ('id', 'name', 'address', 'endpoint', 'transport', 'hysteria_port', 'pool_size', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name')} for r in config.get('remotes', [])]}
+            'remotes': [{key: r.get(key) for key in ('id', 'name', 'address', 'endpoint', 'transport', 'hysteria_port', 'pool_size', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'active_exit_ids')} for r in config.get('remotes', [])]}
 
 
 def services(config):
@@ -196,7 +199,7 @@ def settings_action(data):
 
 def start_job(action, data):
     allowed = {'setup', 'add_remote', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
-               'save_exits', 'enable_protocols', 'hedioum_ports', 'key_info', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings'}
+               'save_exits', 'enable_protocols', 'hedioum_ports', 'key_info', 'check_remote', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings'}
     if action not in allowed:
         raise ValueError('Unknown action')
     with LOCK:
@@ -460,7 +463,7 @@ def demo_state():
         **({'pool_health': [{'channel': n+1, 'online': True} for n in range(4)]} if i == 0 else {}),
         'active_connections': 124-i*40, 'exits': [{'id': 'one' if i == 0 else 'two', 'name': 'Exit '+str(i+1), 'ip': f'192.0.2.{10+i}'}]} for i, r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
-        'version': '0.6.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
+        'version': '0.6.1', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
         'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
 
 

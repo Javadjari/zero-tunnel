@@ -61,6 +61,10 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 UMask=0077
+Slice=poolbridge.slice
+Environment=GOMEMLIMIT=96MiB
+MemoryHigh=160M
+MemoryMax=256M
 [Install]
 WantedBy=multi-user.target
 ''', 0o644)

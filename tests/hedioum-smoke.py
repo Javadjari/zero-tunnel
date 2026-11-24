@@ -9,6 +9,8 @@ import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 sys.path.insert(0, '/usr/local/lib/poolbridge')
 import manager as m
@@ -75,6 +77,62 @@ def relay(remote, exit_):
             core.terminate();core.wait(timeout=10)
 
 
+def memory_soak(remote):
+    """Four minutes of concurrent slow consumers, alongside real light polling."""
+    import monitor
+    subprocess.run(['systemctl', 'set-property', '--runtime', 'poolbridge.slice', 'MemoryMax=460M'], check=True)
+    unit = hd.PREFIX+'link-'+remote['id']+'.service'
+    def prop(name):
+        return subprocess.check_output(['systemctl', 'show', unit, '--property='+name, '--value'], text=True).strip()
+    assert prop('Slice') == 'poolbridge.slice'
+    assert prop('MemoryMax') == str(128*1024*1024)
+    restart_count = prop('NRestarts')
+    peak = 0
+    with socket.socket() as listener, tempfile.TemporaryDirectory() as folder:
+        listener.bind(('11.77.0.1', 0));listener.listen(32);listener.settimeout(1)
+        stopped = threading.Event()
+        def respond(conn):
+            with conn:
+                conn.settimeout(15)
+                try: conn.sendall(b'x'*(4*1024*1024))
+                except OSError: pass
+        def accept():
+            while not stopped.is_set():
+                try: conn, _ = listener.accept()
+                except socket.timeout: continue
+                threading.Thread(target=respond, args=(conn,), daemon=True).start()
+        threading.Thread(target=accept, daemon=True).start()
+        socks = list(remote['socks_exits'].values())
+        def transfer(index):
+            host, port = socks[index % len(socks)].rsplit(':', 1)
+            with socket.create_connection((host, int(port)), timeout=15) as conn:
+                conn.settimeout(20);conn.sendall(b'\x05\x01\x00');assert exact(conn, 2) == b'\x05\x00'
+                conn.sendall(b'\x05\x01\x00\x01'+socket.inet_aton('11.77.0.1')+struct.pack('!H', listener.getsockname()[1]))
+                assert exact(conn, 10)[1] == 0
+                time.sleep(1)
+                remaining = 4*1024*1024
+                while remaining:
+                    part = conn.recv(min(65536, remaining));assert part and part == b'x'*len(part)
+                    remaining -= len(part)
+        sampler = monitor.Monitor(Path(folder))
+        try:
+            deadline = time.monotonic()+245
+            with patch.object(hd, 'full_probe', side_effect=AssertionError('Periodic poll spawned a full probe')), ThreadPoolExecutor(max_workers=8) as workers:
+                while time.monotonic() < deadline:
+                    futures = [workers.submit(transfer, index) for index in range(8)]
+                    result = sampler.probe(remote)
+                    assert result['online'], result
+                    for future in futures: future.result(timeout=30)
+                    peak = max(peak, int(prop('MemoryCurrent')))
+                    assert prop('NRestarts') == restart_count, 'Native client restarted under concurrent traffic'
+                    assert prop('ActiveState') == 'active'
+            assert peak < 128*1024*1024, peak
+            print('245s Hedioum soak: eight concurrent consumers; sampled client peak bytes:', peak, flush=True)
+        finally:
+            stopped.set();sampler.pool.shutdown()
+            subprocess.run(['systemctl', 'set-property', '--runtime', 'poolbridge.slice', 'MemoryMax=45%'], check=True)
+
+
 try:
     remote = m.ssh_transport.connect('127.0.0.1:'+str(config['ssh_port']), config['token'], identifier, 'hedioum')
     info = m.inventory(remote)
@@ -115,12 +173,21 @@ try:
     m.ssh_transport.remove(old_identifier)
     assert remote['hedioum_mimic'] == 'ssh'
     for exit_ in config['exits']: relay(remote, exit_)
+    memory_soak(remote)
+    # Keep metadata for both exits while warming only the selected mapping.
+    remote['active_exit_ids'] = [config['exits'][0]['id']]
+    hd.link(remote)
+    nodes = json.loads(hd.configuration(hd.root('link', identifier)).read_text())['foreign_nodes']
+    assert len(nodes) == 1
+    relay(remote, config['exits'][0])
+    remote.pop('active_exit_ids')
+    hd.link(remote)
     reduced = m.load();reduced['exits'] = reduced['exits'][1:];m.save(reduced)
     removed = hd.PREFIX+'server-'+hd.exit_key('hedioum-a')+'.service'
     assert not (m.ssh_transport.UNITS/removed).exists()
     assert subprocess.run(['systemctl', 'is-active', '--quiet', removed]).returncode != 0
     relay(remote, config['exits'][1])
-    print('Hedioum official binary: automatic setup, isolated config, two source IPs, data relay, reconnect and exit removal passed.')
+    print('Memory-tuned Hedioum: isolated config, source IPs, concurrent traffic, reconnect, selected mappings and exit removal passed.')
 except BaseException:
     subprocess.run(['journalctl', '-u', 'poolbridge-hedioum-*', '-n', '100', '--no-pager'])
     raise

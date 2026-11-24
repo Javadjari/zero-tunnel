@@ -1,4 +1,4 @@
-"""Official Hedioum sidecars, isolated from an existing /etc/hedioum install."""
+"""Memory-tuned Hedioum sidecars, isolated from an existing /etc/hedioum install."""
 import hashlib
 import hmac
 import ipaddress
@@ -16,10 +16,10 @@ import urllib.request
 
 import ssh_transport as ssh
 
-VERSION = 'v0.11.1'
+VERSION = 'v0.11.1-pb1'
 BINARY = Path('/usr/local/lib/poolbridge/hedioum')
-DIGESTS = {'amd64': '993d30635732aac28d2c5ddbb15b3c111e5fb8c9b0bf51bbaf4579438a0f04c0',
-           'arm64': '536d751a9f24b514a93deda119e150b569a299689ab0d434549792c9521926fa'}
+DIGESTS = {'amd64': '57b910a2ed391b376bac865b8589753bf429f866e4bffa26fe3ef0ca822d212f',
+           'arm64': 'f7d2d4805e837c0bb48bc712ce7d05f670021ccdfafc76bcb8f20be4d6834744'}
 PREFIX = 'poolbridge-hedioum-'
 EXISTING_BINARIES = (Path('/usr/local/bin/hedioum-tunnel'), Path('/usr/bin/hedioum-tunnel'))
 
@@ -46,46 +46,93 @@ def server_name(value):
     return value
 
 
+def file_hash(path):
+    digest = hashlib.sha256()
+    with path.open('rb') as stream:
+        while True:
+            chunk = stream.read(256*1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+class ComponentRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, url):
+        from urllib.parse import urlsplit
+        old, new = urlsplit(request.full_url), urlsplit(url)
+        if new.scheme != 'https' or new.hostname not in ('api.github.com', 'release-assets.githubusercontent.com'):
+            raise ValueError('Unexpected component download redirect')
+        result = super().redirect_request(request, fp, code, message, headers, url)
+        if result is not None and old.hostname != new.hostname:
+            result.remove_header('Authorization')
+        return result
+
+
 def install():
     arch = {'x86_64': 'amd64', 'AMD64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
     if arch not in DIGESTS:
         raise ValueError('Hedioum supports amd64/arm64 here')
-    if BINARY.exists() and hashlib.sha256(BINARY.read_bytes()).hexdigest() == DIGESTS[arch]:
+    expected = DIGESTS[arch]
+    if BINARY.is_file() and file_hash(BINARY) == expected:
         return
-    # Reuse only the exact verified upstream executable. Copy it into our own
-    # installation; never adopt the vendor's configuration, service or nodes.
-    for candidate in EXISTING_BINARIES:
-        if candidate.is_file() and candidate.stat().st_size <= 100*1024*1024 and hashlib.sha256(candidate.read_bytes()).hexdigest() == DIGESTS[arch]:
+    cache = Path('/var/cache/poolbridge') / ('hedioum-'+VERSION+'-linux-'+arch)
+    # Only an exact, pinned component is reusable. Independent installations and
+    # their connections/configuration are never adopted or overwritten.
+    for candidate in (cache, *EXISTING_BINARIES):
+        if candidate.is_file() and candidate.stat().st_size <= 100*1024*1024 and file_hash(candidate) == expected:
             BINARY.parent.mkdir(parents=True, exist_ok=True)
             fd, temporary = tempfile.mkstemp(dir=BINARY.parent, prefix='.hedioum-')
             os.close(fd)
             try:
                 shutil.copyfile(candidate, temporary)
-                if hashlib.sha256(Path(temporary).read_bytes()).hexdigest() != DIGESTS[arch]:
-                    raise ValueError('Existing Hedioum binary changed while copying; retry installation')
+                if file_hash(Path(temporary)) != expected:
+                    raise ValueError('Cached Hedioum binary changed while copying')
                 os.chmod(temporary, 0o755)
                 os.replace(temporary, BINARY)
             finally:
                 Path(temporary).unlink(missing_ok=True)
             return
-    name = 'hedioum-tunnel' + ('-arm64' if arch == 'arm64' else '')
+    token_path = ssh.ETC / 'github-token'
+    if not token_path.is_file():
+        raise ValueError('The memory-tuned Hedioum component needs the saved read-only GitHub token. Run the private GitHub installer with your token; settings are preserved.')
+    github_token = token_path.read_text().strip()
+    headers = {'Authorization': 'Bearer '+github_token, 'User-Agent': 'PoolBridge-component', 'Accept': 'application/vnd.github+json'}
+    opener = urllib.request.build_opener(ComponentRedirect())
+    api = 'https://api.github.com/repos/Javadjari/poolbridge'
+    with opener.open(urllib.request.Request(api+'/releases/tags/hedioum-'+VERSION, headers=headers), timeout=30) as response:
+        metadata = json.loads(response.read(1024*1024))
+    asset = next((asset for asset in metadata.get('assets', []) if asset.get('name') == 'hedioum-linux-'+arch), None)
+    if asset is None or not isinstance(asset.get('id'), int):
+        raise ValueError('Pinned Hedioum component is not published for this architecture')
     BINARY.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=BINARY.parent, prefix='.hedioum-')
     try:
         digest, size = hashlib.sha256(), 0
-        with os.fdopen(fd, 'wb') as output, urllib.request.urlopen(
-                f'https://github.com/hedioum/Hedioum-Pool-Tunnel/releases/download/{VERSION}/{name}', timeout=45) as response:
+        download_headers = dict(headers, Accept='application/octet-stream')
+        with os.fdopen(fd, 'wb') as output, opener.open(urllib.request.Request(api+'/releases/assets/'+str(asset['id']), headers=download_headers), timeout=60) as response:
             while True:
                 data = response.read(256*1024)
                 if not data:
                     break
                 size += len(data)
                 if size > 100*1024*1024:
-                    raise ValueError('Hedioum download too large')
-                digest.update(data); output.write(data)
-        if digest.hexdigest() != DIGESTS[arch]:
-            raise ValueError('Official Hedioum binary checksum mismatch')
-        os.chmod(temporary, 0o755); os.replace(temporary, BINARY)
+                    raise ValueError('Hedioum component download too large')
+                digest.update(data)
+                output.write(data)
+        if digest.hexdigest() != expected:
+            raise ValueError('Pinned Hedioum component checksum mismatch')
+        cache.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        cache_fd, cache_temp = tempfile.mkstemp(dir=cache.parent, prefix='.hedioum-')
+        os.close(cache_fd)
+        try:
+            shutil.copyfile(temporary, cache_temp)
+            os.chmod(cache_temp, 0o600)
+            os.replace(cache_temp, cache)
+        finally:
+            Path(cache_temp).unlink(missing_ok=True)
+        os.chmod(temporary, 0o755)
+        os.replace(temporary, BINARY)
     finally:
         Path(temporary).unlink(missing_ok=True)
 
@@ -120,27 +167,36 @@ def service(unit, folder, config):
     active = subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
     settings = '\n'.join(properties(folder))
     unit_text = f'''[Unit]
-Description=PoolBridge official Hedioum pool
+Description=PoolBridge memory-tuned Hedioum pool
 After=network-online.target
 Wants=network-online.target
-StartLimitIntervalSec=0
+StartLimitIntervalSec=300
+StartLimitBurst=5
 [Service]
 ExecStart=/hedioum --foreground
 Environment=POOLBRIDGE_HEDIOUM_VERSION={VERSION}
 {settings}
 Restart=always
-RestartSec=3
+RestartSec=10
 KillMode=control-group
 UMask=0077
+Slice=poolbridge.slice
+MemoryAccounting=yes
+MemoryHigh=96M
+MemoryMax=128M
+MemorySwapMax=32M
+Environment=GOMEMLIMIT=64MiB GOMAXPROCS=2 POOLBRIDGE_TCP_ONLY=1
+OOMScoreAdjust=400
 [Install]
 WantedBy=multi-user.target
 '''
     unit_path = ssh.UNITS/unit
     if path.exists() and path.read_text() == desired and unit_path.exists() and unit_path.read_text() == unit_text and active:
-        return
+        return False
     ssh.write(path, desired)
     ssh.write(unit_path, unit_text, 0o644)
     ssh.start(unit)
+    return True
 
 
 def server_config(config, exit_, port):
@@ -211,28 +267,83 @@ def ensure(config):
 
 
 def link(remote):
-    install()
     identifier = ssh.remote_id(remote['id'])
+    selected = remote.get('active_exit_ids', list(remote['socks_exits']))
+    if not selected:
+        remove(identifier)
+        return False
+    install()
     host, _ = ssh.endpoint(remote['endpoint'])
     mimic = mode(remote)
     sni = server_name(remote.get('hedioum_server_name'))
     nodes = []
     for exit_id, address in remote['socks_exits'].items():
+        if exit_id not in selected:
+            continue
         port = int(remote['hedioum_ports'][exit_id])
         nodes.append({'alias': exit_key(exit_id), 'target_ip': host, 'target_port': port,
                       'local_socks_port': int(address.rsplit(':', 1)[1]), 'socks_bind': '127.0.0.1',
                       'auth_token': token(remote['token'], exit_id),
                       'endpoints': [{'target': f'[{host}]:{port}' if ':' in host else f'{host}:{port}', 'mimic': mimic,
                                      **({'server_name': sni} if mimic == 'tls' and sni else {})}],
-                      'min_connections': 2, 'max_connections': 6,
+                      'min_connections': 1, 'max_connections': 2,
                       'bandwidth_limit_mbps': 8, 'bandwidth_jitter_mbps': 2})
-    service(PREFIX+'link-'+identifier+'.service', root('link', identifier), {'role': 'iran', 'foreign_nodes': nodes})
+    return service(PREFIX+'link-'+identifier+'.service', root('link', identifier), {'role': 'iran', 'foreign_nodes': nodes})
+
+
+def reconcile(config, verify=False):
+    for remote in config.get('remotes', []):
+        if remote.get('transport') == 'hedioum':
+            changed = link(remote)
+            if verify and changed:
+                probe(remote)
+
+
+def local_ready(remote):
+    selected = remote.get('active_exit_ids', list(remote['socks_exits']))
+    if not selected:
+        return
+    identifier = ssh.remote_id(remote['id'])
+    try:
+        subprocess.run(['systemctl', 'is-active', '--quiet', PREFIX+'link-'+identifier+'.service'], check=True, capture_output=True, timeout=3)
+        for key in selected:
+            host, port = remote['socks_exits'][key].rsplit(':', 1)
+            with socket.create_connection((host, int(port)), timeout=1) as conn:
+                conn.settimeout(1)
+                conn.sendall(b'\x05\x01\x00')
+                response = b''
+                while len(response) < 2:
+                    part = conn.recv(2-len(response))
+                    if not part:
+                        raise OSError('SOCKS greeting ended')
+                    response += part
+                if response != b'\x05\x00':
+                    raise OSError('SOCKS greeting rejected')
+    except (OSError, subprocess.SubprocessError):
+        raise ValueError('Hedioum local listener unavailable; inspect the client service. Background monitoring does not run the full native probe.') from None
 
 
 def probe(remote, timeout=15):
+    if remote.get('active_exit_ids') == []:
+        return
+    # Cross-process exclusion prevents CLI and panel checks spawning parallel
+    # vendor processes. Monitoring never enters this full-probe path.
+    import fcntl
+    folder = ssh.ETC / 'hedioum'
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with (folder/'probe.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError('A full Hedioum check is already running; retry shortly') from None
+        return full_probe(remote, timeout)
+
+
+def full_probe(remote, timeout=15):
     identifier = ssh.remote_id(remote['id'])
     timeout = max(3, min(int(timeout), 30))
-    props = properties(root('link', identifier)) + [f'RuntimeMaxSec={timeout}']
+    props = properties(root('link', identifier)) + [f'RuntimeMaxSec={timeout}', 'Slice=poolbridge.slice',
+            'MemoryMax=48M', 'MemorySwapMax=0', 'TasksMax=32', 'CPUQuota=25%', 'Environment=GOMEMLIMIT=32MiB GOMAXPROCS=1']
     args = ['systemd-run', '--quiet', '--wait', '--pipe', '--collect', '--unit', PREFIX+'probe-'+secrets.token_hex(6)]
     for prop in props:
         args += ['--property', prop]
@@ -241,7 +352,9 @@ def probe(remote, timeout=15):
     except subprocess.SubprocessError:
         raise ValueError('Hedioum local client is not active; inspect poolbridge-hedioum-link service logs. Previous connection preserved.') from None
     try:
-        for address in remote['socks_exits'].values():
+        selected = remote.get('active_exit_ids', list(remote['socks_exits']))
+        for key in selected:
+            address = remote['socks_exits'][key]
             host, port = address.rsplit(':', 1)
             with socket.create_connection((host, int(port)), timeout=1):
                 pass
@@ -255,7 +368,7 @@ def probe(remote, timeout=15):
         except OSError:
             return str(port)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        blocked = [port for port in pool.map(reachable, remote['hedioum_ports'].values()) if port]
+        blocked = [port for port in pool.map(reachable, [remote['hedioum_ports'][key] for key in selected]) if port]
     if blocked:
         raise ValueError('Hedioum foreign TCP unreachable: '+', '.join(blocked)+'. Allow these TCP ports in provider/firewall; verify foreign listeners. Previous connection preserved.')
     try:

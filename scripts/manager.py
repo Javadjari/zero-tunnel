@@ -35,11 +35,21 @@ def run(*args, **kwargs):
 
 
 def load():
-    return json.loads(CONFIG.read_text())
+    config = json.loads(CONFIG.read_text())
+    mapped_exits(config)
+    return config
+
+
+def mapped_exits(config):
+    if config.get('role') == 'iran':
+        for remote in config.get('remotes', []):
+            if remote.get('transport') == 'hedioum':
+                remote['active_exit_ids'] = sorted({item['exit_id'] for item in config.get('mappings', []) if item['remote_id'] == remote['id']})
 
 
 def save(config):
     """Validate first, atomically commit, restart, and roll back on failure."""
+    mapped_exits(config)
     ETC.mkdir(mode=0o700, parents=True, exist_ok=True)
     old = CONFIG.read_bytes() if CONFIG.exists() else None
     fd, temporary = tempfile.mkstemp(dir=ETC, prefix='.config-')
@@ -51,6 +61,9 @@ def save(config):
         run(CORE, 'check', '-config', temporary)
         os.replace(temporary, CONFIG)
         try:
+            if config.get('role') == 'iran':
+                import hedioum_transport as hd
+                hd.reconcile(config, verify=True)
             run('systemctl', 'enable', SERVICE)
             run('systemctl', 'reset-failed', SERVICE)
             run('systemctl', 'restart', SERVICE)
@@ -65,6 +78,11 @@ def save(config):
                 try:
                     run('systemctl', 'reset-failed', SERVICE)
                     run('systemctl', 'restart', SERVICE)
+                    if config.get('role') == 'iran':
+                        import hedioum_transport as hd
+                        previous = json.loads(old)
+                        mapped_exits(previous)
+                        hd.reconcile(previous)
                     if config.get('role') == 'foreign' and 'hedioum_ports' in config:
                         import hedioum_transport as hd
                         hd.server(json.loads(old))
@@ -231,7 +249,10 @@ def split_address(address):
 def inventory(remote):
     if remote.get('transport') == 'hedioum':
         import hedioum_transport as hd
-        hd.probe(remote, remote.get('timeout', 15))
+        if remote.get('lightweight'):
+            hd.local_ready(remote)
+        else:
+            hd.probe(remote, remote.get('timeout', 15))
     addresses = remote.get('pool_addresses')
     if addresses:
         import concurrent.futures
@@ -271,6 +292,7 @@ def inventory(remote):
             for key in ('active_connections', 'total_connections', 'bytes_upload', 'bytes_download'):
                 result[key] = None
             result['counters_available'] = False
+            result['native_check'] = 'idle' if remote.get('active_exit_ids') == [] else ('manual' if remote.get('lightweight') else 'verified')
         return result
     finally:
         connection.close()
@@ -404,11 +426,13 @@ def uninstall(purge=False):
     ssh_transport.uninstall()
     subprocess.run(['systemctl', 'disable', '--now', SERVICE], check=False)
     Path('/etc/systemd/system/poolbridge.service').unlink(missing_ok=True)
+    Path('/etc/systemd/system/poolbridge.slice').unlink(missing_ok=True)
     run('systemctl', 'daemon-reload')
     Path('/usr/local/bin/poolbridge').unlink(missing_ok=True)
     shutil.rmtree('/usr/local/lib/poolbridge', ignore_errors=True)
     if purge:
         shutil.rmtree(ETC, ignore_errors=True)
+        shutil.rmtree('/var/cache/poolbridge', ignore_errors=True)
     print('Uninstalled.' + (' Configuration deleted.' if purge else ' Configuration preserved in /etc/poolbridge.'))
 
 

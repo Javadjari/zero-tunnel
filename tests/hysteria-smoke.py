@@ -83,8 +83,27 @@ for protocol in ('zero', *hy.PROTOCOLS):
         config = m.load()
         if protocol != 'zero':
             assert protocol in config['hysteria_ports'], 'Foreign activation was not automatic'
+            unit = f'poolbridge-{protocol}.service'
+            pid = subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', unit])
+            m.ssh_transport.control_request(m.ssh_transport.ETC/'ssh'/identifier/'client.conf', protocol)
+            assert subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', unit]) == pid, 'Idempotent setup restarted a healthy server'
         assert m.inventory(remote)['exits']
         relay(remote)
+        if protocol == 'hysteria2-obfs':
+            # Reproduce an authenticated QUIC client whose TCP forward is denied
+            # by stale sidecar ACLs. Re-selecting must reconcile foreign config.
+            path = m.ssh_transport.ETC / f'{protocol}.json'
+            broken = json.loads(path.read_text())
+            broken['acl'] = {'rules': [{'outbound': 'reject'}]}
+            m.ssh_transport.write(path, json.dumps(broken))
+            hy.service(f'poolbridge-{protocol}.service', 'server', path)
+            replacement_id = secrets.token_hex(6)
+            try:
+                repaired = m.ssh_transport.connect('127.0.0.1:'+str(config['ssh_port']), config['token'], replacement_id, protocol)
+                assert json.loads(path.read_text()) == hy.server_config(config, protocol, config['hysteria_ports'][protocol])
+                relay(repaired)
+            finally:
+                m.ssh_transport.remove(replacement_id)
         if protocol == 'zero':
             assert len(remote['pool_addresses']) == 4
             assert all(p['online'] for p in m.inventory(remote)['pool_health'])

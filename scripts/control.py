@@ -38,7 +38,13 @@ def ensure_transport(protocol):
                     port = ops.free_port('udp')
                 ports[protocol] = port
             active = subprocess.run(['systemctl', 'is-active', '--quiet', f'poolbridge-{protocol}.service']).returncode == 0
-            if config != before or not active:
+            path = ssh.ETC / f'{protocol}.json'
+            desired = hy.server_config(config, protocol, ports[protocol])
+            try:
+                matches = json.loads(path.read_text()) == desired
+            except (OSError, ValueError):
+                matches = False
+            if config != before or not active or not matches:
                 # Only sidecar metadata changes. Validate and persist without
                 # restarting the TLS backend or other clients' SSH connections.
                 fd, temporary = tempfile.mkstemp(dir=m.ETC, prefix='.control-')
@@ -47,8 +53,7 @@ def ensure_transport(protocol):
                         json.dump(config, stream)
                     m.run(m.CORE, 'check', '-config', temporary, capture_output=True)
                     hy.install()
-                    path = ssh.ETC / f'{protocol}.json'
-                    ssh.write(path, json.dumps(hy.server_config(config, protocol, ports[protocol])))
+                    ssh.write(path, json.dumps(desired))
                     try:
                         hy.service(f'poolbridge-{protocol}.service', 'server', path)
                         os.replace(temporary, m.CONFIG)

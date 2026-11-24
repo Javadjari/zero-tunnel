@@ -69,7 +69,7 @@ def properties(folder):
     # A private filesystem root gives the vendor its expected config/cache paths
     # without reading or changing the host's own Hedioum files or service.
     return [f'RootDirectory={folder}', f'BindReadOnlyPaths={BINARY}:/hedioum /etc/resolv.conf:/etc/resolv.conf /etc/hosts:/etc/hosts',
-            'ProtectSystem=strict', 'ReadWritePaths=/etc/hedioum', 'PrivateDevices=true',
+            'ProtectSystem=strict', 'ReadWritePaths=+/etc/hedioum', 'PrivateDevices=true',
             'NoNewPrivileges=true', 'CapabilityBoundingSet=', 'ProtectHome=true']
 
 
@@ -77,17 +77,15 @@ def service(unit, folder, config):
     path = configuration(folder)
     desired = json.dumps(config, sort_keys=True)
     active = subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
-    if path.exists() and path.read_text() == desired and active:
-        return
-    ssh.write(path, desired)
     settings = '\n'.join(properties(folder))
-    ssh.write(ssh.UNITS / unit, f'''[Unit]
+    unit_text = f'''[Unit]
 Description=PoolBridge official Hedioum TLS pool
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
 [Service]
 ExecStart=/hedioum --foreground
+Environment=POOLBRIDGE_HEDIOUM_VERSION={VERSION}
 {settings}
 Restart=always
 RestartSec=3
@@ -95,7 +93,12 @@ KillMode=control-group
 UMask=0077
 [Install]
 WantedBy=multi-user.target
-''', 0o644)
+'''
+    unit_path = ssh.UNITS/unit
+    if path.exists() and path.read_text() == desired and unit_path.exists() and unit_path.read_text() == unit_text and active:
+        return
+    ssh.write(path, desired)
+    ssh.write(unit_path, unit_text, 0o644)
     ssh.start(unit)
 
 
@@ -132,6 +135,8 @@ def server(config):
         for key, (files, active) in snapshots.items():
             unit = PREFIX+'server-'+key+'.service'
             subprocess.run(['systemctl', 'stop', unit], capture_output=True)
+            if files[0][1] is None:
+                subprocess.run(['systemctl', 'disable', unit], capture_output=True)
             for path, content in files:
                 if content is None:
                     path.unlink(missing_ok=True)

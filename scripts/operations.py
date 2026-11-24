@@ -65,7 +65,7 @@ def secret_info(config):
     import manager as m
     addresses = [e['ip'] for e in config.get('exits', []) if ipaddress.ip_address(e['ip']).is_global]
     return {'ips': addresses, 'ssh_port': config.get('ssh_port'), 'api_key': config.get('token'),
-            'hysteria_ports': config.get('hysteria_ports', {})}
+            'hysteria_ports': config.get('hysteria_ports', {}), 'hedioum_ports': config.get('hedioum_ports', {})}
 
 
 def enroll(config, address, token, name, protocol='zero', pool_size=4):

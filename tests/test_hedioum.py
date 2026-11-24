@@ -23,6 +23,7 @@ class HedioumBoundaries(unittest.TestCase):
         settings = hd.properties(folder)
         self.assertIn('RootDirectory='+str(folder), settings)
         self.assertIn('CapabilityBoundingSet=', settings)
+        self.assertIn('ReadWritePaths=+/etc/hedioum', settings)
         self.assertNotIn('--open-firewall', ' '.join(settings))
 
 

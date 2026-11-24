@@ -24,7 +24,19 @@ config['exits'][0]['ip'] = next(ip for ip, _ in m.discover() if ':' not in ip)
 m.save(config)
 transport.server(config)
 identifier = secrets.token_hex(6)
-remote = transport.connect('127.0.0.1:19444', config['token'], identifier, 'ssh')
+original_start = transport.start
+def slow_forward_start(unit):
+    if unit.startswith('poolbridge-link-'):
+        path = transport.UNITS/unit
+        lines = path.read_text().splitlines()
+        lines = ["ExecStart=/bin/sh -c 'sleep 4; exec "+line[len('ExecStart='):] + "'" if line.startswith('ExecStart=') else line for line in lines]
+        path.write_text('\n'.join(lines)+'\n')
+    original_start(unit)
+transport.start = slow_forward_start
+try:
+    remote = transport.connect('127.0.0.1:19444', config['token'], identifier, 'ssh')
+finally:
+    transport.start = original_start
 try:
     assert m.inventory(remote)['exits'][0]['id'] == 'test'
     # Restore must reconstruct deleted derived identities and client config.

@@ -18,7 +18,7 @@ def metadata():
     info = json.loads(result.stdout)
     config = m.load()
     ports = config.get('hedioum_ports', {})
-    info.update(control_version=1, capabilities=['zero', 'hedioum', 'ensure_transport'],
+    info.update(control_version=1, capabilities=['ssh', 'hedioum', 'backpack-v1', 'ensure_transport'],
                 hedioum_mimic=config.get('hedioum_mimic', 'tls'), hedioum_server_name=config.get('hedioum_server_name', ''),
                 hedioum_exits=[dict(e, port=ports[e['id']]) for e in config.get('exits', []) if e['id'] in ports])
     return info
@@ -26,8 +26,7 @@ def metadata():
 
 def ensure_transport(protocol):
     import operations as ops
-    import hysteria_transport as hy
-    if protocol not in ('zero', 'ssh', 'hedioum', *hy.PROTOCOLS):
+    if protocol not in ('ssh', 'hedioum'):
         raise ValueError('Unsupported transport')
     with ops.locked():
         config = m.load()
@@ -42,45 +41,28 @@ def ensure_transport(protocol):
             except BaseException:
                 hd.server(before)
                 raise
-        if protocol in hy.PROTOCOLS:
-            before = copy.deepcopy(config)
-            ports = config.setdefault('hysteria_ports', {})
-            if protocol not in ports:
-                port = ops.free_port('udp')
-                while port in ports.values():
-                    port = ops.free_port('udp')
-                ports[protocol] = port
-            active = subprocess.run(['systemctl', 'is-active', '--quiet', f'poolbridge-{protocol}.service']).returncode == 0
-            path = ssh.ETC / f'{protocol}.json'
-            desired = hy.server_config(config, protocol, ports[protocol])
-            try:
-                matches = json.loads(path.read_text()) == desired
-            except (OSError, ValueError):
-                matches = False
-            if config != before or not active or not matches:
-                # Only sidecar metadata changes. Validate and persist without
-                # restarting the TLS backend or other clients' SSH connections.
-                fd, temporary = tempfile.mkstemp(dir=m.ETC, prefix='.control-')
-                try:
-                    with os.fdopen(fd, 'w') as stream:
-                        json.dump(config, stream)
-                    m.run(m.CORE, 'check', '-config', temporary, capture_output=True)
-                    hy.install()
-                    ssh.write(path, json.dumps(desired))
-                    try:
-                        hy.service(f'poolbridge-{protocol}.service', 'server', path)
-                        os.replace(temporary, m.CONFIG)
-                    except BaseException:
-                        if protocol not in before.get('hysteria_ports', {}):
-                            subprocess.run(['systemctl', 'disable', '--now', f'poolbridge-{protocol}.service'], capture_output=True)
-                            (ssh.UNITS / f'poolbridge-{protocol}.service').unlink(missing_ok=True)
-                        raise
-                finally:
-                    Path(temporary).unlink(missing_ok=True)
+        m.run('systemctl', 'start', m.SERVICE, capture_output=True, timeout=15)
     return metadata()
 
 
 def dispatch(request):
+    if isinstance(request, dict) and request.get('action') in ('backpack_apply', 'backpack_remove'):
+        import backpack_transport as bp
+        import operations as ops
+        apply = request['action'] == 'backpack_apply'
+        expected = {'action', 'id', 'callback', 'mode'} if apply else {'action', 'id'}
+        if set(request) != expected:
+            raise ValueError('Invalid BackPack control schema')
+        ssh.remote_id(request['id'])
+        with ops.locked():
+            config = m.load()
+            if config.get('role') != 'foreign':
+                raise ValueError('BackPack control requires foreign role')
+            if apply:
+                bp.apply_foreign(config, request['id'], request['callback'], request['mode'])
+            else:
+                bp.remove_foreign(config, request['id'])
+        return metadata()
     if not isinstance(request, dict) or set(request) != {'action', 'protocol'} or request['action'] != 'ensure_transport':
         raise ValueError('Only ensure_transport with a supported protocol is allowed')
     return ensure_transport(request['protocol'])

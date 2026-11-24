@@ -253,20 +253,6 @@ def inventory(remote):
             hd.local_ready(remote)
         else:
             hd.probe(remote, remote.get('timeout', 15))
-    addresses = remote.get('pool_addresses')
-    if addresses:
-        import concurrent.futures
-        def probe(address):
-            try:
-                return inventory(dict(remote, address=address, pool_addresses=[], timeout=min(remote.get('timeout', 15), 3)))
-            except (OSError, ValueError, http.client.HTTPException):
-                return None
-        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
-            results = list(executor.map(probe, addresses[:8]))
-        for result in results:
-            if result is not None:
-                return dict(result, pool_health=[{'channel': i+1, 'online': value is not None} for i, value in enumerate(results)])
-        raise ValueError('Zero: all authenticated paths are unavailable')
     """Pin BEFORE sending the bearer key; never trust an unverified peer."""
     host, p = split_address(remote['address'])
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -320,18 +306,19 @@ def add_remote(config):
             # Validate before prompting for the secret.
             ssh_transport.endpoint(address or '')
             token = getpass.getpass('API key / کلید ۲۰ کاراکتری: ').strip()
-            print('1) Zero (recommended: four independent SSH/TCP connections)\n2) SSH\n3) Hysteria 2 / QUIC\n4) Hysteria 2 / Salamander\n5) Hedioum / native pool (TLS or SSH)')
-            protocol = {'1': 'zero', '2': 'ssh', '3': 'hysteria2', '4': 'hysteria2-obfs', '5': 'hedioum'}.get(ask('Transport', '1'))
+            print('1) SSH (recommended)\n2) Hedioum / native pool (TLS or SSH)\n3) BackPack / reverse TCPMux')
+            protocol = {'1': 'ssh', '2': 'hedioum', '3': 'backpack'}.get(ask('Transport', '1'))
             if not protocol:
-                raise ValueError('Select 1..5')
-            remote = ssh_transport.connect(address, token, secrets.token_hex(6), protocol)
+                raise ValueError('Select 1..3')
+            backpack = {'callback': ask('Reachable Iran IP:TCP-port'), 'mode': ask('BackPack mode tcp/tcpmux', 'tcpmux')} if protocol == 'backpack' else None
+            remote = ssh_transport.connect(address, token, secrets.token_hex(6), protocol, backpack=backpack)
         info = inventory(remote)
         remote['name'] = ask('Foreign server name', f"foreign-{len(config['remotes'])+1}")
         candidate = copy.deepcopy(config)
         candidate['remotes'].append(remote)
         add_mapping(candidate, remote, info)
     except BaseException:
-        if remote and remote.get('transport') in ('zero', 'ssh', 'hedioum', 'hysteria2', 'hysteria2-obfs'):
+        if remote and remote.get('transport') in ('ssh', 'hedioum', 'backpack'):
             ssh_transport.remove(remote['id'])
         raise
 
@@ -468,7 +455,7 @@ def menu():
                 config['remotes'].remove(r)
                 config['mappings'] = [m for m in config['mappings'] if m['remote_id'] != r['id']]
                 save(config)
-                if r.get('transport') in ('zero', 'ssh', 'hedioum', 'hysteria2', 'hysteria2-obfs'):
+                if r.get('transport') in ('ssh', 'hedioum', 'backpack'):
                     ssh_transport.remove(r['id'])
             elif option == '7':
                 xray(config)
@@ -492,7 +479,7 @@ def menu():
 
 def logs():
     subprocess.run(['journalctl', '-u', SERVICE, '-u', 'poolbridge-ssh', '-u', 'poolbridge-link-*',
-                    '-u', 'poolbridge-hysteria*', '-u', 'poolbridge-hedioum-*', '-n', '120', '--no-pager'], check=False)
+                    '-u', 'poolbridge-hedioum-*', '-u', 'poolbridge-backpack-*', '-n', '120', '--no-pager'], check=False)
 
 
 def main():
@@ -517,7 +504,10 @@ def main():
     elif args.command == 'uninstall': uninstall(args.purge)
     elif args.command == 'status': show(load())
     elif args.command in ('pair', 'key'): pairing(load(), args.legacy)
-    elif args.command == 'restore-transport': ssh_transport.restore(load())
+    elif args.command == 'restore-transport':
+        import upgrade
+        upgrade.migrate()
+        ssh_transport.restore(load())
     elif args.command == 'xray': xray(load())
     elif args.command == 'logs': logs()
 

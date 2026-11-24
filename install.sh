@@ -83,7 +83,7 @@ VERSION="$(tr -d '\r\n' < "$SOURCE/VERSION")"
 )
 install -m 0755 "$SOURCE/scripts/manager.py" "$TEMP/stage/manager.py"
 install -m 0644 "$SOURCE/scripts/ssh_transport.py" "$TEMP/stage/ssh_transport.py"
-for module in hysteria_transport hedioum_transport operations monitor panel control; do
+for module in hedioum_transport backpack_transport upgrade operations monitor panel control; do
     install -m 0644 "$SOURCE/scripts/$module.py" "$TEMP/stage/$module.py"
 done
 cp -a "$SOURCE/scripts/web" "$TEMP/stage/web"
@@ -108,11 +108,27 @@ mkdir -p /usr/local/lib
 [[ ! -e /etc/systemd/system/poolbridge-panel.service ]] || cp -a /etc/systemd/system/poolbridge-panel.service "$TEMP/previous.panel.service"
 [[ ! -e /etc/poolbridge/panel.json ]] || cp -a /etc/poolbridge/panel.json "$TEMP/previous.panel.json"
 [[ ! -e /etc/systemd/system/poolbridge.slice ]] || cp -a /etc/systemd/system/poolbridge.slice "$TEMP/previous.slice"
+mkdir -p "$TEMP/previous.units"
+[[ ! -f "$CONFIG" ]] || cp -a "$CONFIG" "$TEMP/previous.config"
+shopt -s nullglob
+owned_units=(/etc/systemd/system/poolbridge-link-*.service /etc/systemd/system/poolbridge-hedioum-*.service /etc/systemd/system/poolbridge-backpack-*.service /etc/systemd/system/poolbridge-hysteria*.service /etc/systemd/system/poolbridge-ssh.service)
+for unit_path in "${owned_units[@]}"; do
+    [[ -f "$unit_path" ]] || continue
+    cp -a "$unit_path" "$TEMP/previous.units/"
+    if systemctl is-active --quiet "$(basename "$unit_path")"; then basename "$unit_path" >> "$TEMP/active.units"; fi
+done
 rollback() {
     trap - ERR
     echo 'Installation failed; restoring previous version.' >&2
     systemctl stop poolbridge.service || true
     systemctl stop poolbridge-panel.service || true
+    for unit_path in /etc/systemd/system/poolbridge-link-*.service /etc/systemd/system/poolbridge-hedioum-*.service /etc/systemd/system/poolbridge-backpack-*.service /etc/systemd/system/poolbridge-hysteria*.service /etc/systemd/system/poolbridge-ssh.service; do
+        [[ -f "$unit_path" ]] || continue
+        systemctl disable --now "$(basename "$unit_path")" || true
+        rm -f -- "$unit_path"
+    done
+    cp -a "$TEMP/previous.units/." /etc/systemd/system/
+    [[ ! -f "$TEMP/previous.config" ]] || cp -a "$TEMP/previous.config" "$CONFIG"
     rm -rf -- "$ROOT"
     if ((HAD_ROOT)); then cp -a "$TEMP/previous" "$ROOT"; fi
     if [[ -f "$TEMP/previous.service" ]]; then cp -a "$TEMP/previous.service" "$SERVICE"; else rm -f -- "$SERVICE"; fi
@@ -127,6 +143,9 @@ rollback() {
     if [[ -f "$TEMP/previous.slice" ]]; then cp -a "$TEMP/previous.slice" /etc/systemd/system/poolbridge.slice; else rm -f /etc/systemd/system/poolbridge.slice; fi
     systemctl daemon-reload
     if ((WAS_ACTIVE)); then systemctl reset-failed poolbridge.service; systemctl start poolbridge.service; fi
+    if [[ -f "$TEMP/active.units" ]]; then
+        while IFS= read -r previous_unit; do systemctl reset-failed "$previous_unit"; systemctl start "$previous_unit"; done < "$TEMP/active.units"
+    fi
     if ((PANEL_ACTIVE)); then systemctl start poolbridge-panel.service; fi
     exit 1
 }
@@ -148,6 +167,7 @@ if [[ -f "$CONFIG" ]]; then
     /usr/local/bin/poolbridge restore-transport
 fi
 python3 "$ROOT/panel.py" install
+rm -f -- "$ROOT/hysteria_transport.py" "$ROOT/hysteria"
 trap - ERR
 echo "PoolBridge $VERSION installed. Manage with: sudo poolbridge"
 if ((!UPDATE && !NO_SETUP)) && [[ ! -f "$CONFIG" ]]; then /usr/local/bin/poolbridge setup; fi

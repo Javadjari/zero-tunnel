@@ -22,11 +22,10 @@ def progress(stage):
         callback(stage)
 
 CATALOG = [
-    {'id': 'zero', 'name': 'Zero · SSH Pool', 'recommended': True, 'network': 'TCP', 'description': 'چهار اتصال مستقل گرم؛ تقسیم جریان‌ها، پایش سلامت و بازیابی خودکار؛ بدون نیاز به UDP'},
-    {'id': 'ssh', 'name': 'SSH', 'recommended': False, 'network': 'TCP', 'description': 'یک اتصال SSH پایدار، با اتصال مجدد خودکار'},
-    {'id': 'hedioum', 'name': 'Hedioum · Mimic Pool', 'recommended': False, 'network': 'TCP', 'description': 'موتور رسمی هدیوم با TLS یا SSH mimic و Yamux؛ مستقل برای هر IP خروجی'},
-    {'id': 'hysteria2', 'name': 'Hysteria 2 · QUIC', 'recommended': False, 'network': 'UDP', 'description': 'برای مسیر UDP سالم؛ قبل از انتخاب تست کن'},
-    {'id': 'hysteria2-obfs', 'name': 'Hysteria 2 · Salamander', 'recommended': False, 'network': 'UDP', 'description': 'پوشاندن الگوی QUIC؛ عبور یا شناسایی‌نشدن تضمین نمی‌شود'}]
+    {'id': 'backpack', 'name': 'BackPack', 'recommended': False, 'network': 'TCP', 'description': 'موتور مستقل reverse با TCP یا TCPMux؛ مدیریت دو سمت از ایران و TLS پین‌شده روی داده'},
+    {'id': 'ssh', 'name': 'SSH', 'recommended': True, 'network': 'TCP', 'description': 'اتصال استاندارد SSH با TLS پین‌شده؛ سبک و دارای اتصال مجدد خودکار'},
+    {'id': 'hedioum', 'name': 'Hedioum · Mimic Pool', 'recommended': False, 'network': 'TCP', 'description': 'موتور کم‌مصرف هدیوم با TLS یا SSH mimic و چند جریان روی اتصال مشترک'}]
+
 
 
 @contextlib.contextmanager
@@ -76,17 +75,17 @@ def secret_info(config):
     import manager as m
     addresses = [e['ip'] for e in config.get('exits', []) if ipaddress.ip_address(e['ip']).is_global]
     return {'ips': addresses, 'ssh_port': config.get('ssh_port'), 'api_key': config.get('token'),
-            'hysteria_ports': config.get('hysteria_ports', {}), 'hedioum_ports': config.get('hedioum_ports', {})}
+            'hedioum_ports': config.get('hedioum_ports', {})}
 
 
-def enroll(config, address, token, name, protocol='zero', pool_size=4):
+def enroll(config, address, token, name, protocol='ssh', backpack=None):
     import manager as m
     if config['role'] != 'iran' or len(config['remotes']) >= 64:
         raise ValueError('Only Iran servers can add up to 64 foreign connections')
     if protocol not in [p['id'] for p in CATALOG]:
         raise ValueError('Select a supported protocol')
     name = label(name)
-    remote = m.ssh_transport.connect(address, token, secrets.token_hex(6), protocol, pool_size)
+    remote = m.ssh_transport.connect(address, token, secrets.token_hex(6), protocol, backpack=backpack)
     try:
         info = m.inventory(remote)
         remote['name'] = name
@@ -100,7 +99,6 @@ def enroll(config, address, token, name, protocol='zero', pool_size=4):
 
 def execute(action, data):
     import manager as m
-    import hysteria_transport as hy
     with locked():
         progress('validate')
         config = m.load() if m.CONFIG.exists() else None
@@ -140,7 +138,7 @@ def execute(action, data):
         if not config:
             raise ValueError('Configure the server role first')
         if action == 'add_remote':
-            return enroll(config, data['address'], data['token'], data['name'], data.get('protocol', 'zero'), data.get('pool_size', 4))
+            return enroll(config, data['address'], data['token'], data['name'], data.get('protocol', 'ssh'), data.get('backpack'))
         if action == 'check_remote':
             if config['role'] != 'iran':
                 raise ValueError('Check a registered connection on Iran')
@@ -153,8 +151,30 @@ def execute(action, data):
             protocol = data['protocol']
             if protocol not in [p['id'] for p in CATALOG] or not remote.get('endpoint'):
                 raise ValueError('Re-enroll legacy TLS connections with main IP and API key')
+            if protocol == 'backpack' and remote.get('transport') == 'backpack':
+                import backpack_transport as bp
+                value = data.get('backpack') or remote['backpack']
+                settings = {'callback': bp.callback(value['callback'], config.get('allow_private', False)), 'mode': bp.mode(value['mode'])}
+                if settings['callback'] == remote['backpack']['callback']:
+                    # The live listener owns this port. Reconfigure the same
+                    # isolated pair transactionally instead of racing a second bind.
+                    replacement = dict(remote, backpack=settings)
+                    try:
+                        progress('services')
+                        bp.link(replacement)
+                        bp.sync_foreign(replacement)
+                        config['remotes'][config['remotes'].index(remote)] = replacement
+                        m.save(config)
+                    except BaseException:
+                        try:
+                            bp.link(remote)
+                            bp.sync_foreign(remote)
+                        except Exception:
+                            raise RuntimeError('BackPack reconfiguration failed and recovery is incomplete; inspect managed service logs') from None
+                        raise
+                    return {'message': 'BackPack mode changed on both servers; local ports preserved'}
             progress('connect')
-            replacement = m.ssh_transport.connect(remote['endpoint'], remote['token'], secrets.token_hex(6), protocol, data.get('pool_size', 4))
+            replacement = m.ssh_transport.connect(remote['endpoint'], remote['token'], secrets.token_hex(6), protocol, backpack=data.get('backpack'))
             try:
                 progress('verify')
                 m.inventory(replacement)
@@ -178,7 +198,7 @@ def execute(action, data):
                 config['remotes'].remove(remote)
                 config['mappings'] = [item for item in config['mappings'] if item['remote_id'] != remote['id']]
             m.save(config)
-            if action == 'remove_remote' and remote.get('transport') in ('zero', 'ssh', 'hedioum', *hy.PROTOCOLS):
+            if action == 'remove_remote' and remote.get('transport') in ('ssh', 'hedioum', 'backpack'):
                 m.ssh_transport.remove(remote['id'])
         elif action == 'add_mapping':
             remote = next(r for r in config['remotes'] if r['id'] == data['remote_id'])
@@ -209,35 +229,6 @@ def execute(action, data):
                 result.append({'id': previous.get(ip, {}).get('id', secrets.token_hex(6)), 'ip': ip, 'name': label(item['name'])})
             config['exits'] = result
             m.save(config)
-        elif action == 'enable_protocols':
-            if config['role'] != 'foreign':
-                raise ValueError('Enable protocols on the foreign server')
-            previous = copy.deepcopy(config)
-            ports = {key: number(value) for key, value in data.get('ports', {}).items()}
-            if any(key not in hy.PROTOCOLS for key in ports) or len(set(ports.values())) != len(ports):
-                raise ValueError('Use distinct UDP ports for supported protocols')
-            for protocol, port in ports.items():
-                if config.get('hysteria_ports', {}).get(protocol) != port:
-                    free_port('udp', port)
-            config['hysteria_ports'] = ports
-            if not config.get('ssh_port') or len(config['token']) != 20:
-                if len(config['token']) != 20:
-                    config.setdefault('legacy_tokens', []).append(config['token'])
-                    config['token'] = secrets.token_urlsafe(15)
-                config.setdefault('ssh_port', free_port())
-            try:
-                m.save(config)
-                m.ssh_transport.server(config)
-                hy.server(config)
-            except BaseException:
-                m.save(previous)
-                if previous.get('ssh_port') and len(previous['token']) == 20:
-                    m.ssh_transport.server(previous)
-                elif not previous.get('ssh_port'):
-                    subprocess.run(['systemctl', 'disable', '--now', 'poolbridge-ssh.service'], check=False, capture_output=True)
-                    (m.ssh_transport.UNITS / 'poolbridge-ssh.service').unlink(missing_ok=True)
-                hy.server(previous)
-                raise
         elif action == 'key_info':
             if config['role'] != 'foreign':
                 raise ValueError('Run on foreign server')
@@ -287,7 +278,7 @@ def execute(action, data):
             progress('services')
             units = [m.SERVICE]
             units += [p.name for pattern in ('poolbridge-link-*.service', 'poolbridge-hedioum-*.service',
-                      'poolbridge-hysteria*.service', 'poolbridge-ssh.service') for p in m.ssh_transport.UNITS.glob(pattern)]
+                      'poolbridge-ssh.service', 'poolbridge-backpack-*.service') for p in m.ssh_transport.UNITS.glob(pattern)]
             m.run('systemctl', 'reset-failed', *sorted(set(units)))
             template = (m.SOURCE / 'scripts' / 'poolbridge.service').read_text()
             m.ssh_transport.write(m.ssh_transport.UNITS / m.SERVICE, template, 0o644)
@@ -311,6 +302,9 @@ def execute(action, data):
                             'token': config['token'], 'fingerprint': hashlib.sha256(der).hexdigest()}]
             for remote in targets:
                 try:
+                    if remote.get('transport') == 'backpack':
+                        import backpack_transport as bp
+                        bp.sync_foreign(remote)
                     m.inventory(dict(remote, timeout=5))
                 except (OSError, ValueError, subprocess.SubprocessError):
                     failures.append(remote['name'])
@@ -320,6 +314,10 @@ def execute(action, data):
         elif action == 'restart':
             progress('services')
             m.ssh_transport.restore(config)
+            for remote in config.get('remotes', []):
+                if remote.get('transport') == 'backpack':
+                    import backpack_transport as bp
+                    bp.sync_foreign(remote)
             m.run('systemctl', 'reset-failed', m.SERVICE)
             m.run('systemctl', 'restart', m.SERVICE)
         elif action == 'update':
@@ -342,7 +340,7 @@ def execute(action, data):
             if not isinstance(restored, dict) or restored.get('role') != config['role']:
                 raise ValueError('Restore must match the current role')
             # Only restore core data. Never accept arbitrary certificate paths or managed SSH endpoints.
-            for field in ('cert', 'key', 'token', 'legacy_tokens', 'listen', 'ssh_port', 'hysteria_ports', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'remotes'):
+            for field in ('cert', 'key', 'token', 'legacy_tokens', 'listen', 'ssh_port', 'backpack_links', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'remotes'):
                 if field in config:
                     restored[field] = config[field]
                 else:

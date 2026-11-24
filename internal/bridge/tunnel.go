@@ -90,12 +90,6 @@ func Run(c Config) error {
 		return err
 	}
 	listeners := []net.Listener{}
-	for i := range c.Remotes {
-		if len(c.Remotes[i].PoolAddresses) > 0 {
-			c.Remotes[i].pool = newZeroPool(c.Remotes[i].PoolAddresses)
-			go c.Remotes[i].pool.monitor(ctx, c.Remotes[i])
-		}
-	}
 	// Bind all listeners before serving; a collision must fail the whole service.
 	defer func() {
 		for _, l := range listeners {
@@ -240,9 +234,6 @@ func openTunnel(remote Remote, exit, target string) (net.Conn, error) {
 	if remote.Transport == "hedioum" {
 		return openHedioum(remote, exit, target)
 	}
-	if remote.pool != nil {
-		return remote.pool.open(remote, exit, target)
-	}
 	return openSingleTunnel(remote, exit, target, 15*time.Second)
 }
 
@@ -282,10 +273,10 @@ func openSingleTunnel(remote Remote, exit, target string, timeout time.Duration)
 	reader := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(reader, req)
 	if err != nil {
-		return nil, tunnelResponseError{err}
+		return nil, err
 	}
 	if resp.StatusCode != 200 {
-		return nil, remoteTunnelError{resp.StatusCode}
+		return nil, fmt.Errorf("remote rejected tunnel: HTTP %d", resp.StatusCode)
 	}
 	conn.SetDeadline(time.Time{})
 	success = true

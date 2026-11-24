@@ -16,7 +16,7 @@ class Monitor:
     def __init__(self, directory):
         self.directory = directory
         self.lock = threading.Lock()
-        self.history = deque(maxlen=180)
+        self.history = deque(maxlen=90)
         self.remotes = {}
         self.previous = None
         self.stop = threading.Event()
@@ -25,7 +25,7 @@ class Monitor:
         try:
             with closing(sqlite3.connect(str(directory / 'metrics.sqlite3'))) as database, database:
                 database.execute('CREATE TABLE IF NOT EXISTS samples (time REAL PRIMARY KEY, payload TEXT NOT NULL)')
-                rows = database.execute('SELECT payload FROM samples ORDER BY time DESC LIMIT 180').fetchall()
+                rows = database.execute('SELECT payload FROM samples ORDER BY time DESC LIMIT 90').fetchall()
                 self.history.extend(json.loads(row[0]) for row in reversed(rows))
         except (OSError, sqlite3.Error):
             pass
@@ -33,9 +33,9 @@ class Monitor:
     def start(self):
         threading.Thread(target=self.loop, daemon=True).start()
 
-    def snapshot(self):
+    def snapshot(self, history=True):
         with self.lock:
-            return {'history': list(self.history), 'remotes': dict(self.remotes)}
+            return {'history': list(self.history) if history else [], 'remotes': dict(self.remotes)}
 
     def sample(self):
         now = time.time()
@@ -108,8 +108,8 @@ class Monitor:
                                 self.remotes[identifier] = future.result()
                             del self.pending[identifier]
                         checked = self.remotes.get(identifier, {}).get('checked_at', 0)
-                        if identifier not in self.pending and time.time()-checked > 15:
+                        if identifier not in self.pending and time.time()-checked > 30:
                             self.pending[identifier] = self.pool.submit(self.probe, remote)
             except (OSError, ValueError, sqlite3.Error, KeyError):
                 pass
-            self.stop.wait(5)
+            self.stop.wait(10)

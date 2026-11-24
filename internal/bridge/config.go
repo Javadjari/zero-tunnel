@@ -28,15 +28,13 @@ type Exit struct {
 	IP   string `json:"ip"`
 }
 type Remote struct {
-	Transport     string            `json:"transport,omitempty"`
-	SocksExits    map[string]string `json:"socks_exits,omitempty"`
-	PoolAddresses []string          `json:"pool_addresses,omitempty"`
-	pool          *zeroPool
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Address       string `json:"address"`
-	Token         string `json:"token"`
-	Fingerprint   string `json:"fingerprint"`
+	Transport   string            `json:"transport,omitempty"`
+	SocksExits  map[string]string `json:"socks_exits,omitempty"`
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Address     string            `json:"address"`
+	Token       string            `json:"token"`
+	Fingerprint string            `json:"fingerprint"`
 }
 type Mapping struct {
 	Name     string `json:"name"`
@@ -45,17 +43,16 @@ type Mapping struct {
 	ExitID   string `json:"exit_id"`
 }
 type Config struct {
-	HysteriaPorts map[string]int `json:"hysteria_ports,omitempty"`
-	LegacyTokens  []string       `json:"legacy_tokens,omitempty"`
-	SSHPort       int            `json:"ssh_port,omitempty"`
-	Role          string         `json:"role"`
-	Listen        string         `json:"listen,omitempty"`
-	Token         string         `json:"token,omitempty"`
-	Cert          string         `json:"cert,omitempty"`
-	Key           string         `json:"key,omitempty"`
-	Exits         []Exit         `json:"exits,omitempty"`
-	Remotes       []Remote       `json:"remotes,omitempty"`
-	Mappings      []Mapping      `json:"mappings,omitempty"`
+	LegacyTokens []string  `json:"legacy_tokens,omitempty"`
+	SSHPort      int       `json:"ssh_port,omitempty"`
+	Role         string    `json:"role"`
+	Listen       string    `json:"listen,omitempty"`
+	Token        string    `json:"token,omitempty"`
+	Cert         string    `json:"cert,omitempty"`
+	Key          string    `json:"key,omitempty"`
+	Exits        []Exit    `json:"exits,omitempty"`
+	Remotes      []Remote  `json:"remotes,omitempty"`
+	Mappings     []Mapping `json:"mappings,omitempty"`
 	// Private destinations are blocked unless explicitly enabled in the config.
 	AllowPrivate bool `json:"allow_private,omitempty"`
 }
@@ -88,11 +85,6 @@ func validAddr(s string, local bool) error {
 }
 func (c Config) Validate() error {
 	if c.Role == "foreign" {
-		for protocol, port := range c.HysteriaPorts {
-			if (protocol != "hysteria2" && protocol != "hysteria2-obfs") || port < 1024 || port > 65535 {
-				return errors.New("invalid Hysteria protocol/port")
-			}
-		}
 		if err := validAddr(c.Listen, false); err != nil {
 			return err
 		}
@@ -130,10 +122,6 @@ func (c Config) Validate() error {
 			if err := validAddr(r.Address, false); err != nil {
 				return err
 			}
-			if len(r.PoolAddresses) > 8 {
-				return errors.New("Zero pool must contain at most eight addresses")
-			}
-			seen := map[string]bool{}
 			if (r.Transport == "hedioum") != (len(r.SocksExits) > 0) || len(r.SocksExits) > 16 {
 				return errors.New("Hedioum requires 1..16 exit SOCKS addresses")
 			}
@@ -141,12 +129,6 @@ func (c Config) Validate() error {
 				if id == "" || validAddr(address, true) != nil {
 					return errors.New("invalid Hedioum exit SOCKS address")
 				}
-			}
-			for _, address := range r.PoolAddresses {
-				if validAddr(address, true) != nil || seen[address] {
-					return errors.New("invalid or duplicate Zero loopback address")
-				}
-				seen[address] = true
 			}
 			pin, err := hex.DecodeString(r.Fingerprint)
 			if err != nil || len(pin) != 32 {

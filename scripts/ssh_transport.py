@@ -168,12 +168,9 @@ ConnectionAttempts 1
 ''')
 
 
-def connect(address, token, identifier, protocol='zero', pool_size=4):
-    if protocol not in ('zero', 'ssh', 'hedioum', 'hysteria2', 'hysteria2-obfs'):
-        raise ValueError('Unsupported transport')
-    pool_size = int(pool_size) if protocol == 'zero' else 4
-    if protocol == 'zero' and not 2 <= pool_size <= 8:
-        raise ValueError('Zero pool size must be 2..8')
+def connect(address, token, identifier, protocol='ssh', backpack=None):
+    if protocol not in ('ssh', 'hedioum', 'backpack'):
+        raise ValueError('Choose SSH, Hedioum or BackPack')
     identifier = remote_id(identifier)
     host, p = endpoint(address)
     keys = material(token)
@@ -192,14 +189,15 @@ def connect(address, token, identifier, protocol='zero', pool_size=4):
         except subprocess.CalledProcessError as error:
             raise ValueError('SSH connection failed: ' + error.stderr.strip()[:1000]) from None
         metadata = json.loads(response.stdout)
+        if protocol == 'backpack' and 'backpack-v1' not in metadata.get('capabilities', []):
+            raise ValueError('Update the foreign server to PoolBridge 0.7 first: sudo poolbridge update')
         if protocol == 'hedioum' and 'hedioum' not in metadata.get('capabilities', []):
             raise ValueError('Update the foreign server to PoolBridge 0.5 first: sudo poolbridge update')
-        if protocol != 'ssh':
+        if metadata.get('control_version') == 1 and protocol != 'backpack':
             ops.progress('foreign_setup')
-            if metadata.get('control_version') == 1:
-                metadata = control_request(cfg, protocol)
-            elif protocol == 'zero' or protocol not in (metadata.get('hysteria_ports') or {}):
-                raise ValueError('Update the foreign server first: sudo poolbridge update (automatic setup requires control v1)')
+            metadata = control_request(cfg, protocol)
+        elif protocol == 'hedioum':
+            raise ValueError('Update the foreign server first: sudo poolbridge update')
         tls_port = int(metadata['tls_port'])
         pin = metadata['fingerprint']
         if not 1 <= tls_port <= 65535 or not re.fullmatch('[a-f0-9]{64}', pin):
@@ -211,56 +209,44 @@ def connect(address, token, identifier, protocol='zero', pool_size=4):
                   'address': f'127.0.0.1:{local}', 'token': token, 'fingerprint': pin,
                   'tls_port': tls_port}
         ops.progress('services')
-        if protocol == 'zero':
+        if protocol == 'backpack':
+            import backpack_transport as bp
+            import manager as m
+            local_config = m.load() if m.CONFIG.exists() else {}
+            backpack = backpack or {}
+            remote['backpack'] = {'callback': bp.callback(backpack.get('callback', ''), local_config.get('allow_private', False)),
+                                  'mode': bp.mode(backpack.get('mode', 'tcpmux'))}
+            # Store enough to clean up a failed enrollment using the same pinned
+            # SSH identity; no token is sent through process arguments.
+            write(folder/'backpack.json', json.dumps(remote['backpack']))
+            bp.link(remote)
+            ops.progress('foreign_setup')
+            control_call(cfg, {'action': 'backpack_apply', 'id': identifier, **remote['backpack']})
+        else:
+            link(remote)
+        if protocol == 'hedioum':
+            import hedioum_transport as hd
+            remote['hedioum_mimic'] = hd.mode(metadata)
+            remote['hedioum_server_name'] = hd.server_name(metadata.get('hedioum_server_name'))
+            exits = metadata.get('hedioum_exits', [])
+            if not 1 <= len(exits) <= 16:
+                raise ValueError('Foreign Hedioum exits unavailable')
             sockets = []
             try:
-                for _ in range(pool_size):
+                for _ in exits:
                     sock = socket.socket(); sock.bind(('127.0.0.1', 0)); sockets.append(sock)
-                remote['pool_addresses'] = [f'127.0.0.1:{sock.getsockname()[1]}' for sock in sockets]
+                remote['socks_exits'] = {e['id']: f'127.0.0.1:{s.getsockname()[1]}' for e,s in zip(exits,sockets)}
             finally:
                 for sock in sockets: sock.close()
-            remote['address'] = remote['pool_addresses'][0]
-            remote['pool_size'] = pool_size
-            zero_link(remote)
-        elif protocol in ('ssh', 'hedioum'):
-            link(remote)
-            if protocol == 'hedioum':
-                import hedioum_transport as hd
-                remote['hedioum_mimic'] = hd.mode(metadata)
-                remote['hedioum_server_name'] = hd.server_name(metadata.get('hedioum_server_name'))
-                exits = metadata.get('hedioum_exits', [])
-                if not 1 <= len(exits) <= 16:
-                    raise ValueError('Foreign Hedioum exits unavailable')
-                sockets = []
-                try:
-                    for _ in exits:
-                        sock = socket.socket(); sock.bind(('127.0.0.1', 0)); sockets.append(sock)
-                    remote['socks_exits'] = {e['id']: f'127.0.0.1:{s.getsockname()[1]}' for e,s in zip(exits,sockets)}
-                finally:
-                    for sock in sockets: sock.close()
-                remote['hedioum_ports'] = {e['id']: int(e['port']) for e in exits}
-                if any(not 1024 <= p <= 65535 for p in remote['hedioum_ports'].values()):
-                    raise ValueError('Invalid foreign Hedioum ports')
-                hd.link(remote)
-        else:
-            import hysteria_transport
-            available = metadata.get('hysteria_ports') or {}
-            if protocol not in available:
-                raise ValueError('Enable this Hysteria protocol on the foreign server first')
-            remote['hysteria_port'] = available[protocol]
-            hysteria_transport.link(remote)
+            remote['hedioum_ports'] = {e['id']: int(e['port']) for e in exits}
+            if any(not 1024 <= p <= 65535 for p in remote['hedioum_ports'].values()):
+                raise ValueError('Invalid foreign Hedioum ports')
+            hd.link(remote)
         # Starting systemd does not mean the authenticated forward is listening yet.
         # Verify pinned TLS AND API authentication, not merely the local socket.
         import manager as m
         ops.progress('verify')
-        for candidate in remote.get('pool_addresses', [remote['address']]):
-            try:
-                m.inventory(dict(remote, address=candidate, pool_addresses=[], timeout=15 if protocol == 'hedioum' else 5))
-            except (OSError, ValueError) as error:
-                if protocol == 'hedioum':
-                    raise ValueError(str(error)) from None
-                suffix = f' UDP {remote.get("hysteria_port")} on foreign server; inspect firewall/provider and poolbridge-{protocol}' if protocol.startswith('hysteria') else ' SSH/TCP path'
-                raise ValueError(f'Authenticated transport check failed ({type(error).__name__}). Check{suffix}. Previous connection preserved.') from None
+        wait_ready(remote)
         return remote
     except BaseException:
         remove(identifier)
@@ -268,9 +254,13 @@ def connect(address, token, identifier, protocol='zero', pool_size=4):
 
 
 def control_request(cfg, protocol):
+    return control_call(cfg, {'action': 'ensure_transport', 'protocol': protocol})
+
+
+def control_call(cfg, request, timeout=125):
     result = subprocess.run(['/usr/bin/ssh', '-F', str(cfg), 'poolbridge', 'poolbridge-control-v1'],
-                            input=json.dumps({'action': 'ensure_transport', 'protocol': protocol})+'\n',
-                            capture_output=True, text=True, timeout=125)
+                            input=json.dumps(request)+'\n',
+                            capture_output=True, text=True, timeout=timeout)
     try:
         response = json.loads(result.stdout)
     except ValueError:
@@ -278,14 +268,6 @@ def control_request(cfg, protocol):
     if result.returncode or 'error' in response:
         raise ValueError(response.get('error', 'Foreign control setup failed'))
     return response
-
-
-def zero_link(remote):
-    addresses = remote.get('pool_addresses', [])
-    if not 2 <= len(addresses) <= 8 or len(set(addresses)) != len(addresses):
-        raise ValueError('Zero requires 2..8 independent loopback channels')
-    for i, address in enumerate(addresses):
-        link(dict(remote, address=address), channel=i)
 
 
 def link(remote, channel=0):
@@ -320,6 +302,15 @@ def remove(identifier, keep_keys=False):
     identifier = remote_id(identifier)
     import hedioum_transport as hd
     hd.remove(identifier)
+    import backpack_transport as bp
+    folder = ETC/'ssh'/identifier
+    if (folder/'backpack.json').exists():
+        try:
+            control_call(folder/'client.conf', {'action': 'backpack_remove', 'id': identifier}, timeout=15)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # Foreign offline: keep the cleanup marker and identity for repair.
+            keep_keys = True
+    bp.stop('server', identifier)
     for suffix in [''] + [f'-{i}' for i in range(1, 8)]:
         unit = f'poolbridge-link-{identifier}{suffix}.service'
         if (UNITS / unit).exists():
@@ -330,35 +321,49 @@ def remove(identifier, keep_keys=False):
         shutil.rmtree(ETC / 'ssh' / identifier, ignore_errors=True)
 
 
+def wait_ready(remote, timeout=25):
+    """Wait for a cold forward; successful systemd startup is not readiness."""
+    import manager as m
+    import http.client
+    deadline, delay = time.monotonic()+timeout, 0.2
+    while True:
+        try:
+            return m.inventory(dict(remote, timeout=max(0.1, min(3, deadline-time.monotonic()))))
+        except (OSError, http.client.HTTPException) as error:
+            if time.monotonic() >= deadline:
+                if remote.get('transport') == 'backpack':
+                    raise ValueError('BackPack did not pass the pinned TLS/API check. Allow the Iran callback TCP port from the foreign server and inspect poolbridge-backpack units. Previous connection preserved.') from None
+                raise ValueError('Authenticated SSH forward did not become ready ('+type(error).__name__+
+                                 '). Inspect poolbridge-link-'+remote['id']+' and the foreign poolbridge service. Previous connection preserved.') from None
+            time.sleep(min(delay, max(0, deadline-time.monotonic())))
+            delay = min(delay*2, 1)
+
+
 def restore(config):
-    import hysteria_transport
     import hedioum_transport as hd
     if config['role'] == 'foreign' and config.get('ssh_port'):
         server(config)
-        hysteria_transport.server(config)
         hd.server(config)
     for remote in config.get('remotes', []):
-        if remote.get('endpoint') and remote.get('transport') in ('zero', 'ssh', 'hedioum', *hysteria_transport.PROTOCOLS):
+        if remote.get('endpoint') and remote.get('transport') in ('ssh', 'hedioum', 'backpack'):
             host, port = endpoint(remote['endpoint'])
             client_files(ETC / 'ssh' / remote_id(remote['id']), host, port, material(remote['token']))
-        if remote.get('transport') == 'zero':
-            zero_link(remote)
-        elif remote.get('transport') in ('ssh', 'hedioum'):
-            link(remote)
+            if remote.get('transport') != 'backpack': link(remote)
             if remote.get('transport') == 'hedioum':
                 hd.link(remote)
-        elif remote.get('transport') in hysteria_transport.PROTOCOLS:
-            hysteria_transport.link(remote)
+    import backpack_transport as bp
+    bp.restore(config)
 
 
 def uninstall():
-    import hysteria_transport
     import hedioum_transport as hd
+    import upgrade
     hd.uninstall()
-    hysteria_transport.uninstall()
+    import backpack_transport as bp
+    bp.uninstall()
+    upgrade.clean_removed_services()
     for path in UNITS.glob('poolbridge-link-*.service'):
-        identifier = path.name[len('poolbridge-link-'):-len('.service')]
-        identifier = identifier.split('-')[0]
+        identifier = path.name[len('poolbridge-link-'):-len('.service')].split('-')[0]
         remove(identifier, keep_keys=True)
     subprocess.run(['systemctl', 'disable', '--now', SERVER], check=False, capture_output=True)
     (UNITS / SERVER).unlink(missing_ok=True)

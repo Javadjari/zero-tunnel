@@ -19,7 +19,8 @@ systemctl start poolbridge
 sleep 2
 systemctl is-active --quiet poolbridge
 python3 tests/ssh-smoke.py
-python3 tests/hysteria-smoke.py
+python3 tests/backpack-smoke.py
+python3 tests/upgrade-smoke.py
 python3 tests/hedioum-smoke.py
 python3 tests/panel-smoke.py
 before="$(sha256sum /etc/poolbridge/config.json)"

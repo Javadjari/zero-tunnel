@@ -41,7 +41,7 @@ func main() {
 				hash := sha256.Sum256(certificate.Certificate[0])
 				_, port, _ := net.SplitHostPort(c.Listen)
 				p, _ := strconv.Atoi(port)
-				err = json.NewEncoder(os.Stdout).Encode(map[string]interface{}{"tls_port": p, "fingerprint": hex.EncodeToString(hash[:]), "hysteria_ports": c.HysteriaPorts})
+				err = json.NewEncoder(os.Stdout).Encode(map[string]interface{}{"tls_port": p, "fingerprint": hex.EncodeToString(hash[:])})
 			}
 		}
 	case "version":

@@ -12,7 +12,6 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import panel
 import operations
-import hysteria_transport
 
 
 class PanelSecurity(unittest.TestCase):
@@ -92,21 +91,12 @@ class PanelSecurity(unittest.TestCase):
         with self.assertRaises(ValueError):
             panel.valid_path('/../../etc/')
 
-    def test_hysteria_only_allows_local_backend(self):
-        config = {'listen': '0.0.0.0:9443', 'token': 'a'*20, 'cert': '/cert', 'key': '/key'}
-        plain = hysteria_transport.server_config(config, 'hysteria2', 48731)
-        obfs = hysteria_transport.server_config(config, 'hysteria2-obfs', 48732)
-        self.assertNotIn('obfs', plain)
-        self.assertEqual(obfs['obfs']['type'], 'salamander')
-        self.assertEqual(plain['acl']['rules'][-1], {'outbound': 'reject'})
-        self.assertIn('127.0.0.1', plain['acl']['rules'][0]['match'])
-
     def test_failed_protocol_switch_keeps_original_config(self):
         config = {'role': 'iran', 'remotes': [{'id': 'a'*12, 'endpoint': '192.0.2.1:9444', 'token': 'x'*20, 'name': 'old'}], 'mappings': []}
-        replacement = {'id': 'b'*12, 'transport': 'hysteria2'}
+        replacement = {'id': 'b'*12, 'transport': 'ssh'}
         with patch.object(operations, 'locked') as lock, patch.object(panel.m, 'load', return_value=config), patch.object(panel.m.CONFIG.__class__, 'exists', return_value=True), patch.object(panel.m.ssh_transport, 'connect', return_value=replacement), patch.object(panel.m, 'inventory', side_effect=OSError('offline')), patch.object(panel.m, 'save') as save, patch.object(panel.m.ssh_transport, 'remove') as remove:
             with self.assertRaises(OSError):
-                operations.execute('change_protocol', {'id': 'a'*12, 'protocol': 'hysteria2'})
+                operations.execute('change_protocol', {'id': 'a'*12, 'protocol': 'ssh'})
         save.assert_not_called()
         remove.assert_called_once_with('b'*12)
         self.assertEqual(config['remotes'][0]['id'], 'a'*12)

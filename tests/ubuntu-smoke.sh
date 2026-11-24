@@ -25,6 +25,22 @@ before="$(sha256sum /etc/poolbridge/config.json)"
 poolbridge update --source "$PWD"
 [[ "$before" == "$(sha256sum /etc/poolbridge/config.json)" ]]
 systemctl is-active --quiet poolbridge
+# A late panel-install failure must restore the running core and previous panel.
+python3 - <<'PY'
+from pathlib import Path
+import shutil, subprocess, tempfile
+old_panel = Path('/etc/poolbridge/panel.json').read_bytes()
+with tempfile.TemporaryDirectory(prefix='poolbridge-rollback-') as folder:
+    source = Path(folder) / 'source'
+    shutil.copytree(Path.cwd(), source, ignore=shutil.ignore_patterns('.git', 'dist', '__pycache__'))
+    with (source / 'scripts/panel.py').open('a') as stream:
+        stream.write('\nif __name__ == "__main__":\n    raise SystemExit("simulated late panel installer failure")\n')
+    result = subprocess.run(['bash', str(source / 'install.sh'), '--update', '--no-setup'])
+    assert result.returncode != 0, 'Expected installer rollback'
+assert Path('/etc/poolbridge/panel.json').read_bytes() == old_panel
+subprocess.run(['systemctl', 'is-active', '--quiet', 'poolbridge'], check=True)
+subprocess.run(['systemctl', 'is-active', '--quiet', 'poolbridge-panel'], check=True)
+PY
 # Occupied port: manager must restore the previous config and restart the old service.
 python3 - <<'PY'
 import importlib.util, socket

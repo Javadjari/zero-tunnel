@@ -126,21 +126,34 @@ exec python3 /usr/local/lib/poolbridge/manager.py "$@"
 SH
 HAD_ROOT=0
 WAS_ACTIVE=0
+PANEL_ACTIVE=0
 systemctl is-active --quiet poolbridge.service && WAS_ACTIVE=1
+systemctl is-active --quiet poolbridge-panel.service && PANEL_ACTIVE=1
 [[ ! -e "$ROOT" ]] || HAD_ROOT=1
 mkdir -p /usr/local/lib
 [[ ! -e "$SERVICE" ]] || cp -a "$SERVICE" "$TEMP/previous.service"
 [[ ! -e /usr/local/bin/poolbridge ]] || cp -a /usr/local/bin/poolbridge "$TEMP/previous.launcher"
+[[ ! -e /etc/systemd/system/poolbridge-panel.service ]] || cp -a /etc/systemd/system/poolbridge-panel.service "$TEMP/previous.panel.service"
+[[ ! -e /etc/poolbridge/panel.json ]] || cp -a /etc/poolbridge/panel.json "$TEMP/previous.panel.json"
 rollback() {
     trap - ERR
     echo 'Installation failed; restoring previous version.' >&2
     systemctl stop poolbridge.service || true
+    systemctl stop poolbridge-panel.service || true
     rm -rf -- "$ROOT"
     if ((HAD_ROOT)); then cp -a "$TEMP/previous" "$ROOT"; fi
     if [[ -f "$TEMP/previous.service" ]]; then cp -a "$TEMP/previous.service" "$SERVICE"; else rm -f -- "$SERVICE"; fi
     if [[ -f "$TEMP/previous.launcher" ]]; then cp -a "$TEMP/previous.launcher" /usr/local/bin/poolbridge; else rm -f -- /usr/local/bin/poolbridge; fi
+    if [[ -f "$TEMP/previous.panel.service" ]]; then
+        cp -a "$TEMP/previous.panel.service" /etc/systemd/system/poolbridge-panel.service
+    else
+        systemctl disable poolbridge-panel.service || true
+        rm -f /etc/systemd/system/poolbridge-panel.service
+    fi
+    if [[ -f "$TEMP/previous.panel.json" ]]; then cp -a "$TEMP/previous.panel.json" /etc/poolbridge/panel.json; else rm -f /etc/poolbridge/panel.json; fi
     systemctl daemon-reload
     if ((WAS_ACTIVE)); then systemctl start poolbridge.service; fi
+    if ((PANEL_ACTIVE)); then systemctl start poolbridge-panel.service; fi
     exit 1
 }
 if ((HAD_ROOT)); then cp -a "$ROOT" "$TEMP/previous"; fi

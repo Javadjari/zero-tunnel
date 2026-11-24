@@ -148,7 +148,14 @@ try:
             hd.probe(remote, 5);break
         except ValueError:time.sleep(0.5)
     else:raise AssertionError('Native Hedioum client failed to recover')
-    relay(remote, config['exits'][0])
+    # The independent authenticated probe can finish before the restarted
+    # client's own warm pool. Verify data recovery with bounded fresh requests.
+    for attempt in range(10):
+        try:
+            relay(remote, config['exits'][0]);break
+        except (OSError, AssertionError):
+            if attempt == 9: raise
+            time.sleep(1)
     # Move only our managed listeners to explicitly selected free TCP ports.
     import operations as ops
     ports = {}

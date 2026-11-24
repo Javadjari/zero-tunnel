@@ -107,6 +107,14 @@ try:
     relay(remote, config['exits'][0])
     assert marker.read_text() == '{"do_not_modify": true}'
     # Removed foreign exit must no longer have a listening managed server.
+    # Native SSH mimic supplies an alternative when the path resets raw TLS.
+    ops.execute('hedioum_ports', {'ports': ports, 'mimic': 'ssh'})
+    old_identifier = identifier
+    identifier = secrets.token_hex(6)
+    remote = m.ssh_transport.connect('127.0.0.1:'+str(config['ssh_port']), config['token'], identifier, 'hedioum')
+    m.ssh_transport.remove(old_identifier)
+    assert remote['hedioum_mimic'] == 'ssh'
+    for exit_ in config['exits']: relay(remote, exit_)
     reduced = m.load();reduced['exits'] = reduced['exits'][1:];m.save(reduced)
     removed = hd.PREFIX+'server-'+hd.exit_key('hedioum-a')+'.service'
     assert not (m.ssh_transport.UNITS/removed).exists()

@@ -298,7 +298,7 @@ def add_remote(config):
             # Validate before prompting for the secret.
             ssh_transport.endpoint(address or '')
             token = getpass.getpass('API key / کلید ۲۰ کاراکتری: ').strip()
-            print('1) Zero (recommended: four independent SSH/TCP connections)\n2) SSH\n3) Hysteria 2 / QUIC\n4) Hysteria 2 / Salamander\n5) Hedioum / TLS pool')
+            print('1) Zero (recommended: four independent SSH/TCP connections)\n2) SSH\n3) Hysteria 2 / QUIC\n4) Hysteria 2 / Salamander\n5) Hedioum / native pool (TLS or SSH)')
             protocol = {'1': 'zero', '2': 'ssh', '3': 'hysteria2', '4': 'hysteria2-obfs', '5': 'hedioum'}.get(ask('Transport', '1'))
             if not protocol:
                 raise ValueError('Select 1..5')

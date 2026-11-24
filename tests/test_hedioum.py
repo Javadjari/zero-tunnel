@@ -50,6 +50,16 @@ class HedioumBoundaries(unittest.TestCase):
         self.assertEqual(first['http_decoy_port'], -1)
         self.assertEqual(first['mimics'], [{'type': 'tls', 'port': 49001}])
 
+    def test_native_ssh_mode_stays_on_its_managed_port(self):
+        config = hd.server_config({'token': 'x'*20, 'hedioum_mimic': 'ssh'}, {'id': 'a', 'ip': '192.0.2.1'}, 50320)
+        self.assertEqual(config['mimics'], [{'type': 'ssh', 'port': 50320, 'decoy': '127.0.0.1:9'}])
+        with self.assertRaises(ValueError): hd.mode({'hedioum_mimic': 'shell'})
+
+    def test_sni_rejects_urls_ips_and_configuration_fragments(self):
+        self.assertEqual(hd.server_name('Tunnel.Example.COM'), 'tunnel.example.com')
+        for value in ('https://example.com', '192.0.2.1', 'a\nb.example', 'example.com:443', '../example.com'):
+            with self.assertRaises(ValueError): hd.server_name(value)
+
     def test_vendor_files_are_isolated_in_a_private_root(self):
         folder = hd.root('link', 'a'*12)
         self.assertEqual(hd.configuration(folder).parts[-3:], ('etc', 'hedioum', 'hedioum.json'))

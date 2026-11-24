@@ -19,6 +19,7 @@ def metadata():
     config = m.load()
     ports = config.get('hedioum_ports', {})
     info.update(control_version=1, capabilities=['zero', 'hedioum', 'ensure_transport'],
+                hedioum_mimic=config.get('hedioum_mimic', 'tls'), hedioum_server_name=config.get('hedioum_server_name', ''),
                 hedioum_exits=[dict(e, port=ports[e['id']]) for e in config.get('exits', []) if e['id'] in ports])
     return info
 

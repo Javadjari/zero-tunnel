@@ -24,7 +24,7 @@ def progress(stage):
 CATALOG = [
     {'id': 'zero', 'name': 'Zero · SSH Pool', 'recommended': True, 'network': 'TCP', 'description': 'چهار اتصال مستقل گرم؛ تقسیم جریان‌ها، پایش سلامت و بازیابی خودکار؛ بدون نیاز به UDP'},
     {'id': 'ssh', 'name': 'SSH', 'recommended': False, 'network': 'TCP', 'description': 'یک اتصال SSH پایدار، با اتصال مجدد خودکار'},
-    {'id': 'hedioum', 'name': 'Hedioum · TLS Pool', 'recommended': False, 'network': 'TCP', 'description': 'هدیوم رسمی با TLS mimic و Yamux؛ نمونهٔ مستقل برای هر IP خروجی'},
+    {'id': 'hedioum', 'name': 'Hedioum · Mimic Pool', 'recommended': False, 'network': 'TCP', 'description': 'موتور رسمی هدیوم با TLS یا SSH mimic و Yamux؛ مستقل برای هر IP خروجی'},
     {'id': 'hysteria2', 'name': 'Hysteria 2 · QUIC', 'recommended': False, 'network': 'UDP', 'description': 'برای مسیر UDP سالم؛ قبل از انتخاب تست کن'},
     {'id': 'hysteria2-obfs', 'name': 'Hysteria 2 · Salamander', 'recommended': False, 'network': 'UDP', 'description': 'پوشاندن الگوی QUIC؛ عبور یا شناسایی‌نشدن تضمین نمی‌شود'}]
 
@@ -263,6 +263,8 @@ def execute(action, data):
                     free_port(preferred=port)
             progress('services')
             config['hedioum_ports'] = ports
+            config['hedioum_mimic'] = hd.mode({'hedioum_mimic': data.get('mimic', config.get('hedioum_mimic', 'tls'))})
+            config['hedioum_server_name'] = hd.server_name(data.get('server_name', config.get('hedioum_server_name', '')))
             try:
                 hd.server(config)
                 m.atomic_bytes(m.CONFIG, json.dumps(config).encode())
@@ -332,7 +334,7 @@ def execute(action, data):
             if not isinstance(restored, dict) or restored.get('role') != config['role']:
                 raise ValueError('Restore must match the current role')
             # Only restore core data. Never accept arbitrary certificate paths or managed SSH endpoints.
-            for field in ('cert', 'key', 'token', 'legacy_tokens', 'listen', 'ssh_port', 'hysteria_ports', 'hedioum_ports', 'remotes'):
+            for field in ('cert', 'key', 'token', 'legacy_tokens', 'listen', 'ssh_port', 'hysteria_ports', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'remotes'):
                 if field in config:
                     restored[field] = config[field]
                 else:

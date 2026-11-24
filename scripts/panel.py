@@ -150,8 +150,8 @@ def audit(action, state):
 def public_config(config):
     if not config:
         return None
-    return {**{key: config.get(key) for key in ('role', 'listen', 'ssh_port', 'hysteria_ports', 'hedioum_ports', 'exits', 'mappings')},
-            'remotes': [{key: r.get(key) for key in ('id', 'name', 'address', 'endpoint', 'transport', 'hysteria_port', 'pool_size', 'hedioum_ports')} for r in config.get('remotes', [])]}
+    return {**{key: config.get(key) for key in ('role', 'listen', 'ssh_port', 'hysteria_ports', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'exits', 'mappings')},
+            'remotes': [{key: r.get(key) for key in ('id', 'name', 'address', 'endpoint', 'transport', 'hysteria_port', 'pool_size', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name')} for r in config.get('remotes', [])]}
 
 
 def services(config):

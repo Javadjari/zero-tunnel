@@ -224,6 +224,8 @@ def connect(address, token, identifier, protocol='zero', pool_size=4):
             link(remote)
             if protocol == 'hedioum':
                 import hedioum_transport as hd
+                remote['hedioum_mimic'] = hd.mode(metadata)
+                remote['hedioum_server_name'] = hd.server_name(metadata.get('hedioum_server_name'))
                 exits = metadata.get('hedioum_exits', [])
                 if not 1 <= len(exits) <= 16:
                     raise ValueError('Foreign Hedioum exits unavailable')

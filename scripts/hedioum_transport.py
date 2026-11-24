@@ -24,6 +24,28 @@ PREFIX = 'poolbridge-hedioum-'
 EXISTING_BINARIES = (Path('/usr/local/bin/hedioum-tunnel'), Path('/usr/bin/hedioum-tunnel'))
 
 
+def mode(config):
+    value = config.get('hedioum_mimic', 'tls')
+    if value not in ('tls', 'ssh'):
+        raise ValueError('Hedioum mimic must be tls or ssh')
+    return value
+
+
+def server_name(value):
+    import re
+    value = str(value or '').strip().lower()
+    if value:
+        try:
+            ipaddress.ip_address(value)
+        except ValueError:
+            pass
+        else:
+            raise ValueError('TLS SNI must be a DNS hostname rather than an IP address')
+    if value and (len(value) > 253 or '.' not in value or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', part) for part in value.split('.'))):
+        raise ValueError('Use a DNS hostname for TLS SNI, without scheme, path or port')
+    return value
+
+
 def install():
     arch = {'x86_64': 'amd64', 'AMD64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
     if arch not in DIGESTS:
@@ -98,7 +120,7 @@ def service(unit, folder, config):
     active = subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
     settings = '\n'.join(properties(folder))
     unit_text = f'''[Unit]
-Description=PoolBridge official Hedioum TLS pool
+Description=PoolBridge official Hedioum pool
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -125,7 +147,8 @@ def server_config(config, exit_, port):
     ip = str(ipaddress.ip_address(exit_['ip']))
     return {'role': 'foreign', 'auth_token': token(config['token'], exit_['id']),
             'egress_ip_mode': 'ipv6' if ':' in ip else 'ipv4', 'egress_bind_ip': ip,
-            'http_decoy_port': -1, 'mimics': [{'type': 'tls', 'port': int(port)}]}
+            'http_decoy_port': -1, 'mimics': [dict(type=mode(config), port=int(port),
+            **({'decoy': '127.0.0.1:9'} if mode(config) == 'ssh' else {}))]}
 
 
 def server(config):
@@ -191,13 +214,16 @@ def link(remote):
     install()
     identifier = ssh.remote_id(remote['id'])
     host, _ = ssh.endpoint(remote['endpoint'])
+    mimic = mode(remote)
+    sni = server_name(remote.get('hedioum_server_name'))
     nodes = []
     for exit_id, address in remote['socks_exits'].items():
         port = int(remote['hedioum_ports'][exit_id])
         nodes.append({'alias': exit_key(exit_id), 'target_ip': host, 'target_port': port,
                       'local_socks_port': int(address.rsplit(':', 1)[1]), 'socks_bind': '127.0.0.1',
                       'auth_token': token(remote['token'], exit_id),
-                      'endpoints': [{'target': f'[{host}]:{port}' if ':' in host else f'{host}:{port}', 'mimic': 'tls'}],
+                      'endpoints': [{'target': f'[{host}]:{port}' if ':' in host else f'{host}:{port}', 'mimic': mimic,
+                                     **({'server_name': sni} if mimic == 'tls' and sni else {})}],
                       'min_connections': 2, 'max_connections': 6,
                       'bandwidth_limit_mbps': 8, 'bandwidth_jitter_mbps': 2})
     service(PREFIX+'link-'+identifier+'.service', root('link', identifier), {'role': 'iran', 'foreign_nodes': nodes})
@@ -237,11 +263,13 @@ def probe(remote, timeout=15):
     except (subprocess.SubprocessError, OSError) as error:
         ports = ', '.join(str(p) for p in remote.get('hedioum_ports', {}).values())
         # Never reflect vendor stdout/stderr: it may contain configuration.
-        reason = 'TLS/authentication or Yamux probe failed'
+        reason = mode(remote).upper()+' authentication or Yamux probe failed'
         output = (getattr(error, 'stdout', b'') or b'') + (getattr(error, 'stderr', b'') or b'')
         text = output.decode(errors='replace').lower()
         if isinstance(error, subprocess.TimeoutExpired) or 'timeout' in text or 'deadline' in text:
-            reason = 'TCP reachable, but TLS/authenticated probe timed out'
+            reason = 'TCP reachable, but '+mode(remote).upper()+'/authenticated probe timed out'
+        elif 'connection reset' in text:
+            reason = mode(remote).upper()+' handshake reset; check the foreign listener and network path; try another managed port or Hedioum mimic'
         elif 'permission denied' in text or 'read-only file system' in text or 'namespace' in text:
             reason = 'local isolated probe could not start; rebuild backend and inspect probe service logs'
         raise ValueError('Hedioum '+reason+' (TCP '+ports+'). Inspect poolbridge-hedioum logs on both servers. Previous connection preserved.') from None

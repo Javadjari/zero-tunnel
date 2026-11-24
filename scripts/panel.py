@@ -153,7 +153,8 @@ def audit(action, state):
 def public_config(config):
     if not config:
         return None
-    return {**{key: config.get(key) for key in ('role', 'listen', 'ssh_port', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'exits', 'mappings')},
+    import credentials as server_credentials
+    return {'api_keys': server_credentials.public(config), **{key: config.get(key) for key in ('role', 'listen', 'ssh_port', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'exits', 'mappings')},
             'remotes': [{key: r.get(key) for key in ('id', 'name', 'address', 'endpoint', 'transport', 'backpack', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'active_exit_ids')} for r in config.get('remotes', [])]}
 
 
@@ -161,6 +162,7 @@ def services(config):
     units = [m.SERVICE, UNIT]
     if config and config['role'] == 'foreign':
         units += ['poolbridge-ssh.service'] + [f'poolbridge-backpack-client-{identifier}.service' for identifier in config.get('backpack_links', {})]
+        units += ['poolbridge-ssh-key-'+k['id']+'.service' for k in config.get('api_keys', [])]
         import hedioum_transport as hd
         units += [hd.PREFIX+'server-'+hd.exit_key(e['id'])+'.service' for e in config.get('exits', []) if e['id'] in config.get('hedioum_ports', {})]
     if config:
@@ -359,7 +361,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(401, {'error': 'Sign in required'})
             if route == 'api/state':
                 if demo:
-                    return self.reply(200, demo_state())
+                    return self.reply(200, demo_state(self.server.demo_role))
                 config = m.load() if m.CONFIG.exists() else None
                 with LOCK:
                     audit_items = list(AUDIT)[:30]
@@ -455,7 +457,7 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, {'csrf': csrf}, cookie=cookie)
 
 
-def demo_state():
+def demo_state(role="iran"):
     # Explicit preview data; never used as production telemetry.
     import math
     now = time.time()
@@ -464,21 +466,32 @@ def demo_state():
                 'uptime': 126430, 'load': 0.6, 'disk_used': 12e9, 'disk_total': 80e9} for i in range(60)]
     remotes = [{'id': 'a'*12, 'name': 'Frankfurt · Primary', 'endpoint': '192.0.2.10:9444', 'transport': 'ssh'},
                {'id': 'b'*12, 'name': 'Amsterdam · Edge', 'endpoint': '192.0.2.20:48721', 'transport': 'backpack', 'backpack': {'mode': 'tcpmux', 'callback': '192.0.2.1:50329'}}]
-    return {'demo': True, 'config': {'role': 'iran', 'remotes': remotes, 'mappings': [
+    result = {'demo': True, 'config': {'role': 'iran', 'remotes': remotes, 'mappings': [
         {'name': 'EU · Main', 'listen': '127.0.0.1:10801', 'remote_id': 'a'*12, 'exit_id': 'one'},
         {'name': 'EU · Backup', 'listen': '127.0.0.1:10802', 'remote_id': 'b'*12, 'exit_id': 'two'}]},
         'metrics': {'history': history, 'remotes': {r['id']: {'online': True, 'checked_at': now, 'latency_ms': 68+i*11,
 
         'active_connections': 124-i*40, 'exits': [{'id': 'one' if i == 0 else 'two', 'name': 'Exit '+str(i+1), 'ip': f'192.0.2.{10+i}'}]} for i, r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
-        'version': '0.7.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
+        'version': '0.7.1', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
         'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
+    if role == 'foreign':
+        result['config'] = {'role': 'foreign', 'ssh_port': 9444, 'exits': [], 'api_keys': [
+            {'id': 'c'*12, 'name': 'ایران · اصلی', 'ssh_port': 48291, 'created': int(now)-86400, 'last_four': 'Ab12'},
+            {'id': 'd'*12, 'name': 'ایران · پشتیبان', 'ssh_port': 53291, 'created': int(now)-3600, 'last_four': 'Cd34'}]}
+        result['hostname'] = 'foreign-egress-01'
+        result['metrics']['remotes'] = {}
+    else:
+        for index, value in enumerate(result['metrics']['remotes'].values()):
+            value['ping'] = {'method': 'ICMP', 'rtt_ms': 42.357+index*11, 'loss_percent': 0, 'checked_at': now, 'samples': 3}
+    return result
 
 
-def serve(demo=False, port=8765):
+
+def serve(demo=False, port=8765, demo_role="iran"):
     settings = {'path': '/preview/', 'port': port, 'bind': '127.0.0.1'} if demo else read_settings()
     server = Server((settings['bind'], settings['port']), Handler)
-    server.settings, server.demo = settings, demo
+    server.settings, server.demo, server.demo_role = settings, demo, demo_role
     if not demo:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -499,13 +512,14 @@ def main():
     parser.add_argument('--port', type=int)
     parser.add_argument('--path')
     parser.add_argument('--username')
+    parser.add_argument('--demo-role', choices=['iran', 'foreign'], default='iran')
     args = parser.parse_args()
     if args.command in ('install', 'setup', 'reset'):
         install(args.port, args.path, args.username, args.command == 'reset')
     elif args.command == 'info':
         info()
     elif args.command in ('serve', 'demo'):
-        serve(args.command == 'demo', args.port or 8765)
+        serve(args.command == 'demo', args.port or 8765, args.demo_role)
     elif args.command == 'disable':
         m.run('systemctl', 'disable', '--now', UNIT)
 

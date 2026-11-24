@@ -42,7 +42,14 @@ type Mapping struct {
 	RemoteID string `json:"remote_id"`
 	ExitID   string `json:"exit_id"`
 }
+type APIKey struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Token   string `json:"token"`
+	SSHPort int    `json:"ssh_port"`
+}
 type Config struct {
+	APIKeys      []APIKey  `json:"api_keys,omitempty"`
 	LegacyTokens []string  `json:"legacy_tokens,omitempty"`
 	SSHPort      int       `json:"ssh_port,omitempty"`
 	Role         string    `json:"role"`
@@ -85,6 +92,20 @@ func validAddr(s string, local bool) error {
 }
 func (c Config) Validate() error {
 	if c.Role == "foreign" {
+		if len(c.APIKeys) > 8 {
+			return errors.New("at most eight additional API keys are supported")
+		}
+		keyIDs, keyTokens, keyPorts := map[string]bool{}, map[string]bool{c.Token: true}, map[int]bool{c.SSHPort: true}
+		for _, token := range c.LegacyTokens {
+			keyTokens[token] = true
+		}
+		for _, key := range c.APIKeys {
+			id, err := hex.DecodeString(key.ID)
+			if err != nil || len(id) != 6 || keyIDs[key.ID] || len(key.Token) != 20 || keyTokens[key.Token] || strings.TrimSpace(key.Name) == "" || len([]rune(key.Name)) > 80 || key.SSHPort < 1024 || key.SSHPort > 65535 || keyPorts[key.SSHPort] {
+				return errors.New("invalid or duplicate named API key")
+			}
+			keyIDs[key.ID], keyTokens[key.Token], keyPorts[key.SSHPort] = true, true, true
+		}
 		if err := validAddr(c.Listen, false); err != nil {
 			return err
 		}

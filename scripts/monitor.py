@@ -22,6 +22,8 @@ class Monitor:
         self.stop = threading.Event()
         self.pool = ThreadPoolExecutor(max_workers=2)
         self.pending = {}
+        self.ping_cache = {}
+        self.ping_lock = threading.Lock()
         try:
             with closing(sqlite3.connect(str(directory / 'metrics.sqlite3'))) as database, database:
                 database.execute('CREATE TABLE IF NOT EXISTS samples (time REAL PRIMARY KEY, payload TEXT NOT NULL)')
@@ -70,10 +72,21 @@ class Monitor:
             # Reuse warm native SOCKS listeners; never launch a vendor process
             # or create a transient systemd unit during periodic monitoring.
             info = m.inventory(dict(remote, timeout=5, lightweight=True))
-            return {'online': True, 'latency_ms': round((time.monotonic()-started)*1000), 'checked_at': time.time(), **info}
+            result = {'online': True, 'latency_ms': round((time.monotonic()-started)*1000, 2), 'checked_at': time.time(), **info}
         except Exception as error:
             message = str(error)[:450] if isinstance(error, ValueError) else 'API unreachable; inspect tunnel logs'
-            return {'online': False, 'checked_at': time.time(), 'error': message}
+            result = {'online': False, 'checked_at': time.time(), 'error': message}
+        if remote.get('endpoint'):
+            import latency
+            host, _ = m.ssh_transport.endpoint(remote['endpoint'])
+            with self.ping_lock:
+                cached = self.ping_cache.get(host)
+                if not cached or time.time()-cached['checked_at'] > 60:
+                    cached = latency.ping(host)
+                    if len(self.ping_cache) >= 64: self.ping_cache.clear()
+                    self.ping_cache[host] = cached
+            result['ping'] = cached
+        return result
 
     def loop(self):
         import manager as m

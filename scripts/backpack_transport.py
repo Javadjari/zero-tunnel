@@ -176,27 +176,35 @@ def link(remote):
     service('server', remote['id'], values)
 
 
-def apply_foreign(config, identifier, address, transport):
+def apply_foreign(config, identifier, address, transport, key_id=None):
+    import credentials
+    profile = credentials.view(config, key_id)
     identifier = ssh.remote_id(identifier)
     links = config.setdefault('backpack_links', {})
     if identifier not in links and len(links) >= 32:
         raise ValueError('At most 32 managed BackPack links per foreign server')
     value = {'callback': callback(address, config.get('allow_private', False)), 'mode': mode(transport)}
     previous = links.get(identifier)
+    if previous and key_id and previous.get('credential_id') != key_id:
+        raise ValueError('BackPack link belongs to a different API key')
+    if key_id:
+        value['credential_id'] = key_id
     try:
-        service('client', identifier, dict(value, secret=secret(config['token'], identifier)))
+        service('client', identifier, dict(value, secret=secret(profile['token'], identifier)))
         links[identifier] = value
         import manager as m
         m.atomic_bytes(m.CONFIG, json.dumps(config).encode())
     except BaseException:
         if previous:
-            service('client', identifier, dict(previous, secret=secret(config['token'], identifier)))
+            service('client', identifier, dict(previous, secret=secret(profile['token'], identifier)))
         else:
             stop('client', identifier)
         raise
 
 
-def remove_foreign(config, identifier):
+def remove_foreign(config, identifier, key_id=None):
+    if key_id and config.get('backpack_links', {}).get(identifier, {}).get('credential_id') != key_id:
+        raise ValueError('BackPack link belongs to a different API key')
     identifier = ssh.remote_id(identifier)
     stop('client', identifier)
     config.get('backpack_links', {}).pop(identifier, None)
@@ -204,7 +212,10 @@ def remove_foreign(config, identifier):
     m.atomic_bytes(m.CONFIG, json.dumps(config).encode())
 
 
-def status_foreign(config, identifier):
+def status_foreign(config, identifier, key_id=None):
+    import credentials
+    if key_id and config.get('backpack_links', {}).get(identifier, {}).get('credential_id') != key_id:
+        raise ValueError('BackPack link belongs to a different API key')
     identifier = ssh.remote_id(identifier)
     if identifier not in config.get('backpack_links', {}):
         raise ValueError('BackPack link is not registered on this foreign server')
@@ -214,7 +225,9 @@ def status_foreign(config, identifier):
     fields = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
     logs = subprocess.run(['journalctl', '-u', unit, '-n', '40', '--no-pager', '-o', 'short-iso'],
                           capture_output=True, text=True, timeout=5).stdout[-12000:]
-    for value in [config['token'], secret(config['token'], identifier), *config.get('legacy_tokens', [])]:
+    owner = config.get('backpack_links', {}).get(identifier, {}).get('credential_id')
+    profile = credentials.view(config, owner)
+    for value in [config['token'], secret(profile['token'], identifier), *[k['token'] for k in config.get('api_keys', [])], *config.get('legacy_tokens', [])]:
         if value: logs = logs.replace(value, '[redacted]')
     return {'unit': unit, 'active': fields.get('ActiveState', 'unknown'), 'detail': fields.get('SubState', 'unknown'),
             'memory_bytes': int(fields['MemoryCurrent']) if fields.get('MemoryCurrent', '').isdigit() else None,
@@ -223,8 +236,10 @@ def status_foreign(config, identifier):
 
 def restore(config):
     if config.get('role') == 'foreign':
+        import credentials
         for identifier, value in config.get('backpack_links', {}).items():
-            service('client', identifier, dict(value, secret=secret(config['token'], identifier)))
+            profile = credentials.view(config, value.get('credential_id'))
+            service('client', identifier, dict(value, secret=secret(profile['token'], identifier)))
     for remote in config.get('remotes', []):
         if remote.get('transport') == 'backpack': link(remote)
     if config.get('role') == 'iran':

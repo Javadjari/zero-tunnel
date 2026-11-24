@@ -141,6 +141,51 @@ def execute(action, data):
             return {'message': 'Server role configured'}
         if not config:
             raise ValueError('Configure the server role first')
+        if action in ('create_key', 'rename_key', 'revoke_key'):
+            import credentials
+            if config['role'] != 'foreign':
+                raise ValueError('Manage API keys on the foreign server')
+            previous = copy.deepcopy(config)
+            keys = config.setdefault('api_keys', [])
+            if action == 'create_key':
+                if len(keys) >= 8:
+                    raise ValueError('At most eight additional API keys are supported')
+                key = {'id': secrets.token_hex(6), 'name': label(data['name']),
+                       'token': secrets.token_urlsafe(15), 'created': int(time.time()),
+                       'ssh_port': free_port()}
+                keys.append(key)
+            else:
+                key = credentials.entry(config, data['id'])
+                if action == 'rename_key':
+                    key['name'] = label(data['name'])
+                else:
+                    keys.remove(key)
+                    config['backpack_links'] = {i: v for i, v in config.get('backpack_links', {}).items()
+                                                if v.get('credential_id') != key['id']}
+            try:
+                m.save(config)
+                if action == 'create_key':
+                    m.ssh_transport.server(credentials.view(config, key['id']))
+                elif action == 'revoke_key':
+                    credentials.stop_listener(key['id'])
+                    import hedioum_transport as hd
+                    import backpack_transport as bp
+                    hd.server(config)
+                    for identifier, value in previous.get('backpack_links', {}).items():
+                        if value.get('credential_id') == key['id']:
+                            bp.stop('client', identifier)
+            except BaseException:
+                m.save(previous)
+                if action == 'create_key':
+                    try: credentials.stop_listener(key['id'])
+                    except (OSError, subprocess.SubprocessError): pass
+                else:
+                    m.ssh_transport.restore(previous)
+                raise
+            if action == 'create_key':
+                return {'message': 'Key created. Allow its TCP control port from the Iran server.',
+                        'id': key['id'], 'name': key['name'], 'api_key': key['token'], 'ssh_port': key['ssh_port']}
+            return {'message': 'Key revoked and its managed connections stopped' if action == 'revoke_key' else 'Key name saved'}
         if action == 'add_remote':
             return enroll(config, data['address'], data['token'], data['name'], data.get('protocol', 'ssh'), data.get('backpack'))
         if action == 'backpack_info':
@@ -257,6 +302,9 @@ def execute(action, data):
                 except BaseException:
                     m.save(previous)
                     raise
+            if data.get('id'):
+                import credentials
+                return secret_info(credentials.view(config, data['id']))
             return secret_info(config)
         elif action == 'hedioum_ports':
             import hedioum_transport as hd
@@ -353,7 +401,7 @@ def execute(action, data):
             if not isinstance(restored, dict) or restored.get('role') != config['role']:
                 raise ValueError('Restore must match the current role')
             # Only restore core data. Never accept arbitrary certificate paths or managed SSH endpoints.
-            for field in ('cert', 'key', 'token', 'legacy_tokens', 'listen', 'ssh_port', 'backpack_links', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'remotes'):
+            for field in ('cert', 'key', 'token', 'legacy_tokens', 'api_keys', 'listen', 'ssh_port', 'backpack_links', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'remotes'):
                 if field in config:
                     restored[field] = config[field]
                 else:

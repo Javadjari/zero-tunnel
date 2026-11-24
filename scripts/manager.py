@@ -22,6 +22,8 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import ssh_transport
+import terminal_text
+print = terminal_text.print
 
 ETC = Path('/etc/poolbridge')
 CONFIG = ETC / 'config.json'
@@ -35,7 +37,7 @@ def run(*args, **kwargs):
 
 
 def load():
-    config = json.loads(CONFIG.read_text())
+    config = json.loads(CONFIG.read_text(encoding='utf-8'))
     mapped_exits(config)
     return config
 
@@ -54,7 +56,7 @@ def save(config):
     old = CONFIG.read_bytes() if CONFIG.exists() else None
     fd, temporary = tempfile.mkstemp(dir=ETC, prefix='.config-')
     try:
-        with os.fdopen(fd, 'w') as f:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
             json.dump(config, f, indent=2, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())
@@ -69,7 +71,7 @@ def save(config):
             run('systemctl', 'restart', SERVICE)
             time.sleep(1)
             run('systemctl', 'is-active', '--quiet', SERVICE)
-            if config.get('role') == 'foreign' and 'hedioum_ports' in config:
+            if config.get('role') == 'foreign' and ('hedioum_ports' in config or any(k.get('hedioum_ports') for k in config.get('api_keys', []))):
                 import hedioum_transport as hd
                 hd.server(config)
         except (subprocess.CalledProcessError, OSError, ValueError, RuntimeError):
@@ -83,7 +85,7 @@ def save(config):
                         previous = json.loads(old)
                         mapped_exits(previous)
                         hd.reconcile(previous)
-                    if config.get('role') == 'foreign' and 'hedioum_ports' in config:
+                    if config.get('role') == 'foreign' and ('hedioum_ports' in config or any(k.get('hedioum_ports') for k in config.get('api_keys', []))):
                         import hedioum_transport as hd
                         hd.server(json.loads(old))
                 except (subprocess.CalledProcessError, OSError, ValueError, RuntimeError):
@@ -107,7 +109,7 @@ def atomic_bytes(path, data):
 
 
 def ask(prompt, default=None):
-    value = input(f'{prompt}' + (f' [{default}]' if default is not None else '') + ': ').strip()
+    value = input(terminal_text.display(f'{prompt}' + (f' [{default}]' if default is not None else '') + ': ')).strip()
     return value or default
 
 
@@ -353,6 +355,9 @@ def sync_exits(config):
 
 
 def show(config):
+    # A panel edit may have happened while this terminal waited at a prompt.
+    if CONFIG.exists():
+        config = load()
     print('Role:', config['role'])
     if config['role'] == 'foreign':
         print('TLS/API:', config['listen'])
@@ -423,6 +428,25 @@ def uninstall(purge=False):
     print('Uninstalled.' + (' Configuration deleted.' if purge else ' Configuration preserved in /etc/poolbridge.'))
 
 
+def keys_menu():
+    import operations as ops
+    import credentials
+    while True:
+        config = load()
+        if config['role'] != 'foreign':
+            raise ValueError('Manage keys on the foreign server')
+        for key in credentials.public(config):
+            print(f"{key['name']}  id={key['id']}  TCP={key['ssh_port']}  ends={key['last_four']}")
+        choice = ask('Keys: 1=create, 2=reveal, 3=rename, 4=revoke, 0=back', '0')
+        if choice == '0': return
+        if choice not in ('1', '2', '3', '4'): continue
+        data = {'name': ask('Iran server name')} if choice == '1' else {'id': choose(credentials.public(load()), 'Select key')['id']}
+        if choice == '3': data['name'] = ask('New name')
+        if choice == '4' and ask('Type REVOKE', '') != 'REVOKE': continue
+        action = {'1': 'create_key', '2': 'key_info', '3': 'rename_key', '4': 'revoke_key'}[choice]
+        print(json.dumps(ops.execute(action, data), ensure_ascii=False, indent=2))
+
+
 def menu():
     while True:
         try:
@@ -433,8 +457,9 @@ def menu():
             print('\nPoolBridge / مدیریت تونل\n1) Status / IPs\n2) ' +
                   ('Main IP / 20-character API key\n3) Scan / rename exit IPs' if config['role'] == 'foreign' else
                    'Add foreign server\n3) Add local port / exit mapping\n4) Remove mapping\n5) Rename mapping\n6) Remove foreign server\n7) Xray outbound JSON') +
-                  '\n8) Restart\n9) Logs\n10) Update\n11) Uninstall\n0) Exit')
+                  '\n12) Rename foreign server (Iran)\n13) API keys (Foreign)\n8) Restart\n9) Logs\n10) Update\n11) Uninstall\n0) Exit')
             option = ask('Select', '0')
+            config = load()
             if option == '0':
                 return
             if option == '1':
@@ -448,8 +473,8 @@ def menu():
                 save(config)
             elif option == '5' and config['role'] == 'iran':
                 m = choose(config['mappings'], 'Rename which mapping?')
-                m['name'] = ask('New name', m['name'])
-                save(config)
+                import operations as ops
+                ops.execute('rename_mapping', {'listen': m['listen'], 'name': ask('New name', m['name'])})
             elif option == '6' and config['role'] == 'iran':
                 r = choose(config['remotes'], 'Remove which foreign server and its mappings?')
                 config['remotes'].remove(r)
@@ -459,6 +484,12 @@ def menu():
                     ssh_transport.remove(r['id'])
             elif option == '7':
                 xray(config)
+            elif option == '12' and config['role'] == 'iran':
+                import operations as ops
+                remote = choose(config['remotes'], 'Select foreign server')
+                ops.execute('rename_remote', {'id': remote['id'], 'name': ask('New name')})
+            elif option == '13':
+                keys_menu()
             elif option == '8':
                 ssh_transport.restore(config)
                 run('systemctl', 'reset-failed', SERVICE)
@@ -489,13 +520,15 @@ def main():
         run(sys.executable, str(Path(__file__).resolve().parent / 'panel.py'), *sys.argv[2:])
         return
     parser = argparse.ArgumentParser(description='PoolBridge manager')
-    parser.add_argument('command', nargs='?', default='menu', choices=['menu', 'setup', 'status', 'pair', 'key', 'restore-transport', 'xray', 'update', 'uninstall', 'logs'])
+    parser.add_argument('command', nargs='?', default='menu', choices=['menu', 'setup', 'status', 'pair', 'key', 'restore-transport', 'xray', 'update', 'uninstall', 'logs', 'keys'])
     parser.add_argument('--legacy', action='store_true', help='Print a legacy direct-TLS PB1 pairing code')
     parser.add_argument('--source')
     parser.add_argument('--repo')
     parser.add_argument('--ref', default='main')
     parser.add_argument('--purge', action='store_true')
+    parser.add_argument('--text-mode', choices=['visual', 'logical', 'ascii'], help='Visual Persian for terminals without RTL shaping; logical for terminals with native RTL')
     args = parser.parse_args()
+    terminal_text.configure(args.text_mode)
     if hasattr(os, 'geteuid') and os.geteuid() != 0:
         parser.error('Run with sudo/root')
     if args.command == 'menu': menu()
@@ -510,6 +543,7 @@ def main():
         ssh_transport.restore(load())
     elif args.command == 'xray': xray(load())
     elif args.command == 'logs': logs()
+    elif args.command == 'keys': keys_menu()
 
 
 if __name__ == '__main__':

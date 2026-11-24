@@ -10,13 +10,16 @@ from pathlib import Path
 
 import manager as m
 import ssh_transport as ssh
+import credentials
+
+KEY_ID = None
 
 
 def metadata():
     result = subprocess.run([m.CORE, 'ssh-info', '-config', str(m.CONFIG)],
                             check=True, capture_output=True, text=True, timeout=10)
     info = json.loads(result.stdout)
-    config = m.load()
+    config = credentials.view(m.load(), KEY_ID)
     ports = config.get('hedioum_ports', {})
     info.update(control_version=1, capabilities=['ssh', 'hedioum', 'backpack-v1', 'ensure_transport'],
                 hedioum_mimic=config.get('hedioum_mimic', 'tls'), hedioum_server_name=config.get('hedioum_server_name', ''),
@@ -30,13 +33,16 @@ def ensure_transport(protocol):
         raise ValueError('Unsupported transport')
     with ops.locked():
         config = m.load()
+        credentials.view(config, KEY_ID)
         if config.get('role') != 'foreign':
             raise ValueError('Control endpoint requires foreign role')
         if protocol == 'hedioum':
             import hedioum_transport as hd
             before = copy.deepcopy(config)
+            profile = credentials.view(config, KEY_ID) if KEY_ID else config
             try:
-                hd.ensure(config)
+                hd.ensure(profile)
+                credentials.save_ports(config, profile)
                 m.atomic_bytes(m.CONFIG, json.dumps(config).encode())
             except BaseException:
                 hd.server(before)
@@ -56,15 +62,16 @@ def dispatch(request):
         ssh.remote_id(request['id'])
         with ops.locked():
             config = m.load()
+            credentials.view(config, KEY_ID)
             if config.get('role') != 'foreign':
                 raise ValueError('BackPack control requires foreign role')
             if request['action'] == 'backpack_status':
-                return bp.status_foreign(config, request['id'])
+                return bp.status_foreign(config, request['id'], key_id=KEY_ID)
             if apply:
                 m.run('systemctl', 'start', m.SERVICE, capture_output=True, timeout=15)
-                bp.apply_foreign(config, request['id'], request['callback'], request['mode'])
+                bp.apply_foreign(config, request['id'], request['callback'], request['mode'], key_id=KEY_ID)
             else:
-                bp.remove_foreign(config, request['id'])
+                bp.remove_foreign(config, request['id'], key_id=KEY_ID)
         return metadata()
     if not isinstance(request, dict) or set(request) != {'action', 'protocol'} or request['action'] != 'ensure_transport':
         raise ValueError('Only ensure_transport with a supported protocol is allowed')
@@ -73,8 +80,13 @@ def dispatch(request):
 
 def main():
     # Bound incomplete input even from an authenticated but broken client.
+    global KEY_ID
     signal.alarm(120)
     try:
+        if len(sys.argv) != 1:
+            if len(sys.argv) != 3 or sys.argv[1] != '--key-id':
+                raise ValueError('Invalid credential scope')
+            KEY_ID = credentials.identifier(sys.argv[2])
         if os.environ.get('SSH_ORIGINAL_COMMAND') != 'poolbridge-control-v1':
             result = metadata()  # Retain the v0.2 info/forced-command contract.
         else:

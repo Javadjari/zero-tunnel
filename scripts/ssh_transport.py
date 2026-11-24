@@ -47,6 +47,9 @@ def start(unit):
 
 
 def server(config):
+    import credentials
+    suffix = credentials.suffix(config)
+    unit = 'poolbridge-ssh'+suffix+'.service'
     keys = material(config['token'])
     p = int(config['ssh_port'])
     tls_port = int(config['listen'].rsplit(':', 1)[1])
@@ -55,16 +58,16 @@ def server(config):
     # The backend must be reachable on IPv4 loopback for restricted forwarding.
     if config['listen'].rsplit(':', 1)[0] not in ('0.0.0.0', '127.0.0.1', '[::]', ''):
         raise ValueError('SSH transport requires the TLS listener on 0.0.0.0 or 127.0.0.1')
-    paths = [ETC / 'ssh-host-key', ETC / 'ssh-authorized-keys', ETC / 'sshd_config', UNITS / SERVER]
+    paths = [ETC / ('ssh-host-key'+suffix), ETC / ('ssh-authorized-keys'+suffix), ETC / ('sshd_config'+suffix), UNITS / unit]
     before = {path: path.read_bytes() if path.exists() else None for path in paths}
-    active = subprocess.run(['systemctl', 'is-active', '--quiet', SERVER]).returncode == 0
+    active = subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0
     try:
         write(paths[0], keys['host_private'])
         write(paths[1], f'restrict,port-forwarding,permitopen="127.0.0.1:{tls_port}" ' + keys['client_public'] + '\n')
         write(paths[2], f'''Port {p}
 ListenAddress 0.0.0.0
 HostKey {paths[0]}
-PidFile /run/poolbridge-sshd.pid
+PidFile /run/poolbridge-sshd{suffix}.pid
 AuthorizedKeysFile {paths[1]}
 AllowUsers root
 PermitRootLogin prohibit-password
@@ -84,7 +87,7 @@ PermitTTY no
 PermitTunnel no
 PermitUserEnvironment no
 PermitUserRC no
-ForceCommand /usr/bin/python3 /usr/local/lib/poolbridge/control.py
+ForceCommand /usr/bin/python3 /usr/local/lib/poolbridge/control.py{(" --key-id "+config["_credential_id"]) if suffix else ""}
 PrintMotd no
 PrintLastLog no
 ''')
@@ -105,9 +108,9 @@ Slice=poolbridge.slice
 [Install]
 WantedBy=multi-user.target
 ''', 0o644)
-        start(SERVER)
+        start(unit)
     except BaseException:
-        subprocess.run(['systemctl', 'stop', SERVER], check=False)
+        subprocess.run(['systemctl', 'stop', unit], check=False)
         for path, data in before.items():
             if data is None:
                 path.unlink(missing_ok=True)
@@ -115,9 +118,9 @@ WantedBy=multi-user.target
                 write(path, data.decode(), 0o644 if path.parent == UNITS else 0o600)
         command('systemctl', 'daemon-reload')
         if active:
-            command('systemctl', 'restart', SERVER)
+            command('systemctl', 'restart', unit)
         else:
-            subprocess.run(['systemctl', 'disable', SERVER], check=False)
+            subprocess.run(['systemctl', 'disable', unit], check=False)
         raise
 
 
@@ -343,7 +346,9 @@ def wait_ready(remote, timeout=25):
 def restore(config):
     import hedioum_transport as hd
     if config['role'] == 'foreign' and config.get('ssh_port'):
-        server(config)
+        import credentials
+        for profile in credentials.profiles(config):
+            server(profile)
         hd.server(config)
     for remote in config.get('remotes', []):
         if remote.get('endpoint') and remote.get('transport') in ('ssh', 'hedioum', 'backpack'):
@@ -368,4 +373,7 @@ def uninstall():
         remove(identifier, keep_keys=True)
     subprocess.run(['systemctl', 'disable', '--now', SERVER], check=False, capture_output=True)
     (UNITS / SERVER).unlink(missing_ok=True)
+    for path in UNITS.glob('poolbridge-ssh-key-*.service'):
+        subprocess.run(['systemctl', 'disable', '--now', path.name], check=False, capture_output=True)
+        path.unlink(missing_ok=True)
     command('systemctl', 'daemon-reload')

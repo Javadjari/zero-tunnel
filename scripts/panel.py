@@ -410,15 +410,16 @@ def demo_state():
     history = [{'time': now-(59-i)*5, 'cpu': 18+math.sin(i/7)*5, 'memory_used': 1.2e9, 'memory_total': 4e9,
                 'rx_bps': (55+math.sin(i/5)*18)*1e6, 'tx_bps': (35+math.cos(i/7)*12)*1e6,
                 'uptime': 126430, 'load': 0.6, 'disk_used': 12e9, 'disk_total': 80e9} for i in range(60)]
-    remotes = [{'id': 'a'*12, 'name': 'Frankfurt · Primary', 'endpoint': '192.0.2.10:9444', 'transport': 'ssh'},
+    remotes = [{'id': 'a'*12, 'name': 'Frankfurt · Primary', 'endpoint': '192.0.2.10:9444', 'transport': 'zero', 'pool_size': 4},
                {'id': 'b'*12, 'name': 'Amsterdam · Edge', 'endpoint': '192.0.2.20:48721', 'transport': 'hysteria2-obfs'}]
     return {'demo': True, 'config': {'role': 'iran', 'remotes': remotes, 'mappings': [
         {'name': 'EU · Main', 'listen': '127.0.0.1:10801', 'remote_id': 'a'*12, 'exit_id': 'one'},
         {'name': 'EU · Backup', 'listen': '127.0.0.1:10802', 'remote_id': 'b'*12, 'exit_id': 'two'}]},
         'metrics': {'history': history, 'remotes': {r['id']: {'online': True, 'checked_at': now, 'latency_ms': 68+i*11,
+        **({'pool_health': [{'channel': n+1, 'online': True} for n in range(4)]} if i == 0 else {}),
         'active_connections': 124-i*40, 'exits': [{'id': 'one' if i == 0 else 'two', 'name': 'Exit '+str(i+1), 'ip': f'192.0.2.{10+i}'}]} for i, r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
-        'version': '0.3.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
+        'version': '0.4.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
         'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
 
 

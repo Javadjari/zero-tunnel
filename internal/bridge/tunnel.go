@@ -255,7 +255,9 @@ func openSingleTunnel(remote Remote, exit, target string, timeout time.Duration)
 			conn.Close()
 		}
 	}()
-	conn.SetDeadline(time.Now().Add(timeout))
+	// Carrier setup is bounded separately from the foreign destination dial
+	// (which may legitimately take up to 15 seconds).
+	conn.SetDeadline(time.Now().Add(20 * time.Second))
 	// Origin-form CONNECT is private to this protocol; destination stays in a validated header.
 	req, err := http.NewRequest("CONNECT", "https://"+remote.Address+"/v1/tunnel", nil)
 	if err != nil {
@@ -277,7 +279,7 @@ func openSingleTunnel(remote Remote, exit, target string, timeout time.Duration)
 	reader := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(reader, req)
 	if err != nil {
-		return nil, err
+		return nil, tunnelResponseError{err}
 	}
 	if resp.StatusCode != 200 {
 		return nil, remoteTunnelError{resp.StatusCode}

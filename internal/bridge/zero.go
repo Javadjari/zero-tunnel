@@ -19,6 +19,7 @@ type zeroPath struct {
 }
 
 type remoteTunnelError struct{ status int }
+type tunnelResponseError struct{ error }
 
 func (e remoteTunnelError) Error() string {
 	return fmt.Sprintf("remote rejected tunnel: HTTP %d", e.status)
@@ -102,6 +103,12 @@ func (p *zeroPool) open(remote Remote, exit, target string) (net.Conn, error) {
 		if _, rejected := err.(remoteTunnelError); rejected {
 			// A refused target, unknown exit or denied API key is not a broken
 			// carrier. Never retry a destination rejection on every pool path.
+			p.release(i, false)
+			return nil, err
+		}
+		if _, waitingForDestination := err.(tunnelResponseError); waitingForDestination {
+			// A target that takes too long to accept must not poison a healthy
+			// carrier. Independent API probes decide carrier availability.
 			p.release(i, false)
 			return nil, err
 		}

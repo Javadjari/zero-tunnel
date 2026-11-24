@@ -20,6 +20,9 @@ import sys
 import tempfile
 import time
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import ssh_transport
+
 ETC = Path('/etc/poolbridge')
 CONFIG = ETC / 'config.json'
 CORE = '/usr/local/lib/poolbridge/poolbridge-core'
@@ -118,13 +121,14 @@ def setup():
         if not (ETC / 'server.crt').exists():
             run(CORE, 'cert', '-dir', str(ETC))
         config = {'role': 'foreign', 'listen': f'0.0.0.0:{listen_port}',
-                  'token': secrets.token_urlsafe(32), 'exits': exits,
+                  'token': secrets.token_urlsafe(15), 'exits': exits,
                   'cert': str(ETC / 'server.crt'), 'key': str(ETC / 'server.key')}
         save(config)
         print(f'Allow TCP {listen_port} from the Iran server in your firewall/provider firewall.')
         pairing(config)
     elif role == '1':
         config = {'role': 'iran', 'remotes': [], 'mappings': []}
+        save(config)
         add_remote(config)
     else:
         raise ValueError('Select 1 or 2')
@@ -155,9 +159,31 @@ def pairing_host(config):
         print('Enter the reachable server IP or hostname, without https:// or a port. / آدرس را وارد کن؛ پورت یا https:// ننویس.')
 
 
-def pairing(config):
+def pairing(config, legacy=False):
     if config['role'] != 'foreign':
         raise ValueError('Pairing information is generated on the foreign server')
+    if not legacy:
+        previous = copy.deepcopy(config)
+        candidate = copy.deepcopy(config)
+        if len(candidate['token']) != 20:
+            candidate.setdefault('legacy_tokens', []).append(candidate['token'])
+            candidate['token'] = secrets.token_urlsafe(15)
+        candidate.setdefault('ssh_port', port('Foreign SSH transport port', 9444) if not candidate.get('ssh_port') else candidate['ssh_port'])
+        try:
+            save(candidate)
+            ssh_transport.server(candidate)
+        except BaseException:
+            save(previous)
+            raise
+        config.clear()
+        config.update(candidate)
+        host = pairing_host(config)
+        print('\nForeign main IP / آی‌پی اصلی خارج:', host)
+        print('SSH transport port:', config['ssh_port'])
+        print('API key / کلید ۲۰ کاراکتری:', config['token'])
+        print(f"Allow TCP {config['ssh_port']} from the Iran server. Run poolbridge on Iran and choose 2 to add this server.")
+        print('Keep the API key private. Existing legacy TLS clients remain authorized.')
+        return
     host = pairing_host(config)
     portnum = config['listen'].rsplit(':', 1)[1]
     address = f'[{host}]:{portnum}' if ':' in host else f'{host}:{portnum}'
@@ -176,7 +202,7 @@ def parse_pairing(value):
     remote = json.loads(base64.b64decode(value[4:], altchars=b'-_', validate=True))
     remote = {key: remote[key] for key in ('address', 'token', 'fingerprint')}
     host, p = split_address(remote['address'])
-    if not host or not 1 <= p <= 65535 or len(remote['token']) < 32:
+    if not host or not 1 <= p <= 65535 or not (len(remote['token']) == 20 or 32 <= len(remote['token']) <= 256):
         raise ValueError('Invalid pairing address or key')
     if len(bytes.fromhex(remote['fingerprint'])) != 32:
         raise ValueError('Invalid certificate fingerprint')
@@ -229,12 +255,26 @@ def choose(items, label):
 
 
 def add_remote(config):
-    remote = parse_pairing(getpass.getpass('Paste secret pairing code / کد اتصال: ').strip())
-    info = inventory(remote)
-    remote.update(id=secrets.token_hex(6), name=ask('Foreign server name', f"foreign-{len(config['remotes'])+1}"))
-    candidate = copy.deepcopy(config)
-    candidate['remotes'].append(remote)
-    add_mapping(candidate, remote, info)
+    address = ask('Foreign main IP / آی‌پی اصلی خارج (alternate port: IP:port)')
+    remote = None
+    try:
+        if address and address.startswith('PB1.'):
+            remote = parse_pairing(address)
+            remote['id'] = secrets.token_hex(6)
+        else:
+            # Validate before prompting for the secret.
+            ssh_transport.endpoint(address or '')
+            token = getpass.getpass('API key / کلید ۲۰ کاراکتری: ').strip()
+            remote = ssh_transport.connect(address, token, secrets.token_hex(6))
+        info = inventory(remote)
+        remote['name'] = ask('Foreign server name', f"foreign-{len(config['remotes'])+1}")
+        candidate = copy.deepcopy(config)
+        candidate['remotes'].append(remote)
+        add_mapping(candidate, remote, info)
+    except BaseException:
+        if remote and remote.get('transport') == 'ssh':
+            ssh_transport.remove(remote['id'])
+        raise
 
 
 def add_mapping(config, remote=None, info=None):
@@ -274,7 +314,7 @@ def show(config):
             print(f"  {e['name']}  {e['ip']}  id={e['id']}")
     else:
         for r in config['remotes']:
-            print(f"Foreign: {r['name']}  {r['address']}")
+            print(f"Foreign: {r['name']}  {r.get('endpoint', r['address'])}  transport={r.get('transport', 'TLS')}")
             try:
                 info = inventory(r)
                 print(f"  Online; active={info['active_connections']}")
@@ -322,6 +362,7 @@ def update(source=None, repo=None, ref='main'):
 
 
 def uninstall(purge=False):
+    ssh_transport.uninstall()
     subprocess.run(['systemctl', 'disable', '--now', SERVICE], check=False)
     Path('/etc/systemd/system/poolbridge.service').unlink(missing_ok=True)
     run('systemctl', 'daemon-reload')
@@ -340,7 +381,7 @@ def menu():
                 continue
             config = load()
             print('\nPoolBridge / مدیریت تونل\n1) Status / IPs\n2) ' +
-                  ('Pairing code\n3) Scan / rename exit IPs' if config['role'] == 'foreign' else
+                  ('Main IP / 20-character API key\n3) Scan / rename exit IPs' if config['role'] == 'foreign' else
                    'Add foreign server\n3) Add local port / exit mapping\n4) Remove mapping\n5) Rename mapping\n6) Remove foreign server\n7) Xray outbound JSON') +
                   '\n8) Restart\n9) Logs\n10) Update\n11) Uninstall\n0) Exit')
             option = ask('Select', '0')
@@ -364,9 +405,12 @@ def menu():
                 config['remotes'].remove(r)
                 config['mappings'] = [m for m in config['mappings'] if m['remote_id'] != r['id']]
                 save(config)
+                if r.get('transport') == 'ssh':
+                    ssh_transport.remove(r['id'])
             elif option == '7':
                 xray(config)
             elif option == '8':
+                ssh_transport.restore(config)
                 run('systemctl', 'restart', SERVICE)
             elif option == '9':
                 subprocess.run(['journalctl', '-u', SERVICE, '-n', '60', '--no-pager'], check=False)
@@ -384,7 +428,8 @@ def menu():
 
 def main():
     parser = argparse.ArgumentParser(description='PoolBridge manager')
-    parser.add_argument('command', nargs='?', default='menu', choices=['menu', 'setup', 'status', 'pair', 'xray', 'update', 'uninstall'])
+    parser.add_argument('command', nargs='?', default='menu', choices=['menu', 'setup', 'status', 'pair', 'key', 'restore-transport', 'xray', 'update', 'uninstall'])
+    parser.add_argument('--legacy', action='store_true', help='Print a legacy direct-TLS PB1 pairing code')
     parser.add_argument('--source')
     parser.add_argument('--repo')
     parser.add_argument('--ref', default='main')
@@ -397,7 +442,8 @@ def main():
     elif args.command == 'update': update(args.source, args.repo, args.ref)
     elif args.command == 'uninstall': uninstall(args.purge)
     elif args.command == 'status': show(load())
-    elif args.command == 'pair': pairing(load())
+    elif args.command in ('pair', 'key'): pairing(load(), args.legacy)
+    elif args.command == 'restore-transport': ssh_transport.restore(load())
     elif args.command == 'xray': xray(load())
 
 

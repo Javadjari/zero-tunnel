@@ -100,7 +100,11 @@ func foreignHandler(c Config) http.Handler {
 	var active int64
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		supplied := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if subtle.ConstantTimeCompare([]byte(supplied), []byte(c.Token)) != 1 {
+		valid := subtle.ConstantTimeCompare([]byte(supplied), []byte(c.Token))
+		for _, token := range c.LegacyTokens {
+			valid |= subtle.ConstantTimeCompare([]byte(supplied), []byte(token))
+		}
+		if valid != 1 {
 			http.Error(w, "unauthorized", 401)
 			return
 		}

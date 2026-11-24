@@ -18,6 +18,7 @@ PY
 systemctl start poolbridge
 sleep 2
 systemctl is-active --quiet poolbridge
+python3 tests/ssh-smoke.py
 before="$(sha256sum /etc/poolbridge/config.json)"
 poolbridge update --source "$PWD"
 [[ "$before" == "$(sha256sum /etc/poolbridge/config.json)" ]]
@@ -46,7 +47,10 @@ systemctl is-active --quiet poolbridge
 poolbridge uninstall
 [[ -f /etc/poolbridge/config.json ]]
 [[ ! -f /etc/systemd/system/poolbridge.service ]]
+[[ ! -f /etc/systemd/system/poolbridge-ssh.service ]]
+! compgen -G '/etc/systemd/system/poolbridge-link-*.service' >/dev/null
 bash install.sh --no-setup
 systemctl is-active --quiet poolbridge
+systemctl is-active --quiet poolbridge-ssh
 poolbridge uninstall --purge
 [[ ! -e /etc/poolbridge ]]

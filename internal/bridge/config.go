@@ -41,14 +41,16 @@ type Mapping struct {
 	ExitID   string `json:"exit_id"`
 }
 type Config struct {
-	Role     string    `json:"role"`
-	Listen   string    `json:"listen,omitempty"`
-	Token    string    `json:"token,omitempty"`
-	Cert     string    `json:"cert,omitempty"`
-	Key      string    `json:"key,omitempty"`
-	Exits    []Exit    `json:"exits,omitempty"`
-	Remotes  []Remote  `json:"remotes,omitempty"`
-	Mappings []Mapping `json:"mappings,omitempty"`
+	LegacyTokens []string  `json:"legacy_tokens,omitempty"`
+	SSHPort      int       `json:"ssh_port,omitempty"`
+	Role         string    `json:"role"`
+	Listen       string    `json:"listen,omitempty"`
+	Token        string    `json:"token,omitempty"`
+	Cert         string    `json:"cert,omitempty"`
+	Key          string    `json:"key,omitempty"`
+	Exits        []Exit    `json:"exits,omitempty"`
+	Remotes      []Remote  `json:"remotes,omitempty"`
+	Mappings     []Mapping `json:"mappings,omitempty"`
 	// Private destinations are blocked unless explicitly enabled in the config.
 	AllowPrivate bool `json:"allow_private,omitempty"`
 }
@@ -84,8 +86,16 @@ func (c Config) Validate() error {
 		if err := validAddr(c.Listen, false); err != nil {
 			return err
 		}
-		if len(c.Token) < 32 {
-			return errors.New("API token must have at least 32 characters")
+		if !validToken(c.Token) {
+			return errors.New("API token must be 20 characters, or a legacy key of 32 to 256 characters")
+		}
+		for _, token := range c.LegacyTokens {
+			if !validToken(token) {
+				return errors.New("invalid legacy API token")
+			}
+		}
+		if c.SSHPort != 0 && (c.SSHPort < 1024 || c.SSHPort > 65535) {
+			return errors.New("invalid SSH transport port")
 		}
 		if _, err := tls.LoadX509KeyPair(c.Cert, c.Key); err != nil {
 			return err
@@ -104,7 +114,7 @@ func (c Config) Validate() error {
 	} else if c.Role == "iran" {
 		remotes := map[string]bool{}
 		for _, r := range c.Remotes {
-			if r.ID == "" || remotes[r.ID] || len(r.Token) < 32 {
+			if r.ID == "" || remotes[r.ID] || !validToken(r.Token) {
 				return errors.New("invalid or duplicate remote")
 			}
 			if err := validAddr(r.Address, false); err != nil {
@@ -130,6 +140,9 @@ func (c Config) Validate() error {
 		return errors.New("role must be foreign or iran")
 	}
 	return nil
+}
+func validToken(token string) bool {
+	return len(token) == 20 || (len(token) >= 32 && len(token) <= 256)
 }
 func PinnedTLS(pin string) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true, // Exact certificate pin replaces PKI verification.

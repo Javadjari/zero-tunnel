@@ -34,6 +34,8 @@ command -v go >/dev/null || packages+=(golang-go)
 command -v python3 >/dev/null || packages+=(python3)
 command -v ip >/dev/null || packages+=(iproute2)
 command -v git >/dev/null || packages+=(git)
+command -v ssh >/dev/null || packages+=(openssh-client)
+[[ -x /usr/sbin/sshd ]] || packages+=(openssh-server)
 [[ -s /etc/ssl/certs/ca-certificates.crt ]] || packages+=(ca-certificates)
 if ((${#packages[@]})); then
     apt-get update
@@ -80,6 +82,7 @@ VERSION="$(tr -d '\r\n' < "$SOURCE/VERSION")"
     python3 -m unittest discover -s tests -p 'test_*.py'
 )
 install -m 0755 "$SOURCE/scripts/manager.py" "$TEMP/stage/manager.py"
+install -m 0644 "$SOURCE/scripts/ssh_transport.py" "$TEMP/stage/ssh_transport.py"
 "$TEMP/stage/poolbridge-core" version
 # Check compatibility with the live configuration before stopping the running daemon.
 if [[ -f "$CONFIG" ]]; then "$TEMP/stage/poolbridge-core" check -config "$CONFIG"; fi
@@ -149,6 +152,7 @@ if [[ -f "$CONFIG" ]]; then
     systemctl restart poolbridge.service
     sleep 2
     systemctl is-active --quiet poolbridge.service
+    /usr/local/bin/poolbridge restore-transport
 fi
 trap - ERR
 echo "PoolBridge $VERSION installed. Manage with: sudo poolbridge"

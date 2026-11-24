@@ -14,6 +14,38 @@ spec.loader.exec_module(m)
 
 
 class ManagerTests(unittest.TestCase):
+    def test_ssh_pairing_migrates_key_and_preserves_legacy_access(self):
+        config = {'role': 'foreign', 'token': 'old-key-' * 5, 'exits': []}
+        old = config['token']
+        with patch.object(m, 'save'), patch.object(m.ssh_transport, 'server'), patch.object(m, 'port', return_value=9444), patch.object(m, 'pairing_host', return_value='192.0.2.1'), redirect_stdout(io.StringIO()) as output:
+            m.pairing(config)
+        self.assertEqual(len(config['token']), 20)
+        self.assertIn(old, config['legacy_tokens'])
+        self.assertNotIn('PB1.', output.getvalue())
+        self.assertEqual(config['ssh_port'], 9444)
+
+    def test_failed_ssh_pairing_restores_original_config(self):
+        config = {'role': 'foreign', 'token': 'old-key-' * 5}
+        with patch.object(m, 'save') as save, patch.object(m.ssh_transport, 'server', side_effect=RuntimeError('failed')), patch.object(m, 'port', return_value=9444):
+            with self.assertRaises(RuntimeError):
+                m.pairing(config)
+        self.assertEqual(save.call_args.args[0], config)
+        self.assertNotIn('ssh_port', config)
+
+    def test_ssh_endpoint_rejects_config_injection(self):
+        for address in ('-oProxyCommand=bad', 'example.com', '192.0.2.1\nUser bad', '192.0.2.1:22'):
+            with self.assertRaises(ValueError):
+                m.ssh_transport.endpoint(address)
+        self.assertEqual(m.ssh_transport.endpoint('192.0.2.1'), ('192.0.2.1', 9444))
+        self.assertEqual(m.ssh_transport.endpoint('[2001:db8::1]:19444'), ('2001:db8::1', 19444))
+
+    def test_failed_enrollment_cleans_up_created_forward(self):
+        remote = {'id': 'a'*12, 'transport': 'ssh'}
+        with patch.object(m, 'ask', return_value='192.0.2.1'), patch.object(m.getpass, 'getpass', return_value='a'*20), patch.object(m.ssh_transport, 'connect', return_value=remote), patch.object(m, 'inventory', side_effect=OSError('offline')), patch.object(m.ssh_transport, 'remove') as remove:
+            with self.assertRaises(OSError):
+                m.add_remote({'role': 'iran', 'remotes': [], 'mappings': []})
+        remove.assert_called_once_with('a'*12)
+
     def test_pairing_blank_input_uses_public_exit_and_prints_valid_code(self):
         with tempfile.TemporaryDirectory() as folder:
             cert = Path(folder) / 'server.crt'
@@ -23,7 +55,7 @@ class ManagerTests(unittest.TestCase):
                       'exits': [{'ip': '10.0.0.2'}, {'ip': '8.8.8.8'}]}
             output = io.StringIO()
             with patch('builtins.input', return_value='') as prompt, patch.object(m.ssl, 'PEM_cert_to_DER_cert', return_value=b'certificate'), redirect_stdout(output):
-                m.pairing(config)
+                m.pairing(config, legacy=True)
             self.assertIn('[8.8.8.8]', prompt.call_args.args[0])
             code = next(line for line in output.getvalue().splitlines() if line.startswith('PB1.'))
             self.assertEqual(m.parse_pairing(code)['address'], '8.8.8.8:9443')

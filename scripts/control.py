@@ -16,19 +16,31 @@ def metadata():
     result = subprocess.run([m.CORE, 'ssh-info', '-config', str(m.CONFIG)],
                             check=True, capture_output=True, text=True, timeout=10)
     info = json.loads(result.stdout)
-    info.update(control_version=1, capabilities=['zero', 'ensure_transport'])
+    config = m.load()
+    ports = config.get('hedioum_ports', {})
+    info.update(control_version=1, capabilities=['zero', 'hedioum', 'ensure_transport'],
+                hedioum_exits=[dict(e, port=ports[e['id']]) for e in config.get('exits', []) if e['id'] in ports])
     return info
 
 
 def ensure_transport(protocol):
     import operations as ops
     import hysteria_transport as hy
-    if protocol not in ('zero', 'ssh', *hy.PROTOCOLS):
+    if protocol not in ('zero', 'ssh', 'hedioum', *hy.PROTOCOLS):
         raise ValueError('Unsupported transport')
     with ops.locked():
         config = m.load()
         if config.get('role') != 'foreign':
             raise ValueError('Control endpoint requires foreign role')
+        if protocol == 'hedioum':
+            import hedioum_transport as hd
+            before = copy.deepcopy(config)
+            try:
+                hd.ensure(config)
+                m.atomic_bytes(m.CONFIG, json.dumps(config).encode())
+            except BaseException:
+                hd.server(before)
+                raise
         if protocol in hy.PROTOCOLS:
             before = copy.deepcopy(config)
             ports = config.setdefault('hysteria_ports', {})
@@ -87,7 +99,7 @@ def main():
         print(json.dumps(result), flush=True)
     except Exception as error:
         # No tracebacks, token material, or arbitrary subprocess stderr on RPC.
-        message = str(error) if isinstance(error, ValueError) else 'Foreign setup failed; inspect Hysteria service logs on foreign server'
+        message = str(error) if isinstance(error, ValueError) else 'Foreign setup failed; inspect poolbridge transport service logs on foreign server'
         print(json.dumps({'error': message[:300]}), flush=True)
         return 1
     return 0

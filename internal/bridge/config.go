@@ -28,7 +28,9 @@ type Exit struct {
 	IP   string `json:"ip"`
 }
 type Remote struct {
-	PoolAddresses []string `json:"pool_addresses,omitempty"`
+	Transport     string            `json:"transport,omitempty"`
+	SocksExits    map[string]string `json:"socks_exits,omitempty"`
+	PoolAddresses []string          `json:"pool_addresses,omitempty"`
 	pool          *zeroPool
 	ID            string `json:"id"`
 	Name          string `json:"name"`
@@ -132,6 +134,14 @@ func (c Config) Validate() error {
 				return errors.New("Zero pool must contain at most eight addresses")
 			}
 			seen := map[string]bool{}
+			if (r.Transport == "hedioum") != (len(r.SocksExits) > 0) || len(r.SocksExits) > 16 {
+				return errors.New("Hedioum requires 1..16 exit SOCKS addresses")
+			}
+			for id, address := range r.SocksExits {
+				if id == "" || validAddr(address, true) != nil {
+					return errors.New("invalid Hedioum exit SOCKS address")
+				}
+			}
 			for _, address := range r.PoolAddresses {
 				if validAddr(address, true) != nil || seen[address] {
 					return errors.New("invalid or duplicate Zero loopback address")

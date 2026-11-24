@@ -20,6 +20,7 @@ sleep 2
 systemctl is-active --quiet poolbridge
 python3 tests/ssh-smoke.py
 python3 tests/hysteria-smoke.py
+python3 tests/hedioum-smoke.py
 python3 tests/panel-smoke.py
 before="$(sha256sum /etc/poolbridge/config.json)"
 poolbridge update --source "$PWD"
@@ -68,6 +69,7 @@ poolbridge uninstall
 [[ ! -f /etc/systemd/system/poolbridge-ssh.service ]]
 [[ ! -f /etc/systemd/system/poolbridge-panel.service ]]
 ! compgen -G '/etc/systemd/system/poolbridge-link-*.service' >/dev/null
+! compgen -G '/etc/systemd/system/poolbridge-hedioum-*.service' >/dev/null
 bash install.sh --no-setup
 systemctl is-active --quiet poolbridge
 systemctl is-active --quiet poolbridge-ssh

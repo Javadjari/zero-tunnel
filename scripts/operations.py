@@ -13,6 +13,7 @@ import subprocess
 CATALOG = [
     {'id': 'zero', 'name': 'Zero · SSH Pool', 'recommended': True, 'network': 'TCP', 'description': 'چهار اتصال مستقل گرم؛ تقسیم جریان‌ها، پایش سلامت و بازیابی خودکار؛ بدون نیاز به UDP'},
     {'id': 'ssh', 'name': 'SSH', 'recommended': False, 'network': 'TCP', 'description': 'یک اتصال SSH پایدار، با اتصال مجدد خودکار'},
+    {'id': 'hedioum', 'name': 'Hedioum · TLS Pool', 'recommended': False, 'network': 'TCP', 'description': 'هدیوم رسمی با TLS mimic و Yamux؛ نمونهٔ مستقل برای هر IP خروجی'},
     {'id': 'hysteria2', 'name': 'Hysteria 2 · QUIC', 'recommended': False, 'network': 'UDP', 'description': 'برای مسیر UDP سالم؛ قبل از انتخاب تست کن'},
     {'id': 'hysteria2-obfs', 'name': 'Hysteria 2 · Salamander', 'recommended': False, 'network': 'UDP', 'description': 'پوشاندن الگوی QUIC؛ عبور یا شناسایی‌نشدن تضمین نمی‌شود'}]
 
@@ -155,13 +156,15 @@ def execute(action, data):
                 config['remotes'].remove(remote)
                 config['mappings'] = [item for item in config['mappings'] if item['remote_id'] != remote['id']]
             m.save(config)
-            if action == 'remove_remote' and remote.get('transport') in ('zero', 'ssh', *hy.PROTOCOLS):
+            if action == 'remove_remote' and remote.get('transport') in ('zero', 'ssh', 'hedioum', *hy.PROTOCOLS):
                 m.ssh_transport.remove(remote['id'])
         elif action == 'add_mapping':
             remote = next(r for r in config['remotes'] if r['id'] == data['remote_id'])
             exits = m.inventory(remote)['exits']
             if not any(e['id'] == data['exit_id'] for e in exits):
                 raise ValueError('Exit no longer exists on foreign server')
+            if remote.get('transport') == 'hedioum' and data['exit_id'] not in remote.get('socks_exits', {}):
+                raise ValueError('Reselect Hedioum for this foreign server to synchronize the new exit first')
             config['mappings'].append({'name': label(data['name']), 'listen': f"127.0.0.1:{number(data['port'])}",
                                        'remote_id': remote['id'], 'exit_id': data['exit_id']})
             m.save(config)
@@ -253,7 +256,7 @@ def execute(action, data):
             if not isinstance(restored, dict) or restored.get('role') != config['role']:
                 raise ValueError('Restore must match the current role')
             # Only restore core data. Never accept arbitrary certificate paths or managed SSH endpoints.
-            for field in ('cert', 'key', 'token', 'legacy_tokens', 'listen', 'ssh_port', 'hysteria_ports', 'remotes'):
+            for field in ('cert', 'key', 'token', 'legacy_tokens', 'listen', 'ssh_port', 'hysteria_ports', 'hedioum_ports', 'remotes'):
                 if field in config:
                     restored[field] = config[field]
                 else:

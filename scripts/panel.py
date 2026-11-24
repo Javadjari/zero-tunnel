@@ -150,18 +150,22 @@ def audit(action, state):
 def public_config(config):
     if not config:
         return None
-    return {**{key: config.get(key) for key in ('role', 'listen', 'ssh_port', 'hysteria_ports', 'exits', 'mappings')},
-            'remotes': [{key: r.get(key) for key in ('id', 'name', 'address', 'endpoint', 'transport', 'hysteria_port', 'pool_size')} for r in config.get('remotes', [])]}
+    return {**{key: config.get(key) for key in ('role', 'listen', 'ssh_port', 'hysteria_ports', 'hedioum_ports', 'exits', 'mappings')},
+            'remotes': [{key: r.get(key) for key in ('id', 'name', 'address', 'endpoint', 'transport', 'hysteria_port', 'pool_size', 'hedioum_ports')} for r in config.get('remotes', [])]}
 
 
 def services(config):
     units = [m.SERVICE, UNIT]
     if config and config['role'] == 'foreign':
         units += ['poolbridge-ssh.service'] + [f'poolbridge-{p}.service' for p in config.get('hysteria_ports', {})]
+        import hedioum_transport as hd
+        units += [hd.PREFIX+'server-'+hd.exit_key(e['id'])+'.service' for e in config.get('exits', []) if e['id'] in config.get('hedioum_ports', {})]
     if config:
         for r in config.get('remotes', []):
-            if r.get('transport') in ('zero', 'ssh', 'hysteria2', 'hysteria2-obfs'):
+            if r.get('transport') in ('zero', 'ssh', 'hedioum', 'hysteria2', 'hysteria2-obfs'):
                 units += [f"poolbridge-link-{r['id']}" + (f'-{i}' if i else '') + '.service' for i in range(len(r.get('pool_addresses', [])) or 1)]
+                if r.get('transport') == 'hedioum':
+                    units += [f"poolbridge-hedioum-link-{r['id']}.service"]
     result = subprocess.run(['systemctl', 'show', '--property=Id,ActiveState,SubState', *units], text=True, capture_output=True, timeout=8)
     statuses = []
     for block in result.stdout.strip().split('\n\n'):
@@ -325,7 +329,7 @@ class Handler(BaseHTTPRequestHandler):
                 if demo:
                     return self.reply(200, {'text': 'Preview mode · no server logs'})
                 result = subprocess.run(['journalctl', '-u', 'poolbridge', '-u', 'poolbridge-ssh', '-u', 'poolbridge-link-*',
-                                         '-u', 'poolbridge-hysteria*', '-u', 'poolbridge-update-*', '-n', '120', '--no-pager', '-o', 'short-iso'],
+                                         '-u', 'poolbridge-hysteria*', '-u', 'poolbridge-hedioum-*', '-u', 'poolbridge-update-*', '-n', '120', '--no-pager', '-o', 'short-iso'],
                                         capture_output=True, text=True, timeout=10)
                 return self.reply(200, {'text': result.stdout[-60000:]})
             if route == 'api/xray':
@@ -419,7 +423,7 @@ def demo_state():
         **({'pool_health': [{'channel': n+1, 'online': True} for n in range(4)]} if i == 0 else {}),
         'active_connections': 124-i*40, 'exits': [{'id': 'one' if i == 0 else 'two', 'name': 'Exit '+str(i+1), 'ip': f'192.0.2.{10+i}'}]} for i, r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
-        'version': '0.4.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
+        'version': '0.5.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
         'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
 
 

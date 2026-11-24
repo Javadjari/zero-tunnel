@@ -140,7 +140,7 @@ def remote_id(value):
 
 
 def connect(address, token, identifier, protocol='zero', pool_size=4):
-    if protocol not in ('zero', 'ssh', 'hysteria2', 'hysteria2-obfs'):
+    if protocol not in ('zero', 'ssh', 'hedioum', 'hysteria2', 'hysteria2-obfs'):
         raise ValueError('Unsupported transport')
     pool_size = int(pool_size)
     if not 2 <= pool_size <= 8:
@@ -183,6 +183,8 @@ def connect(address, token, identifier, protocol='zero', pool_size=4):
         except subprocess.CalledProcessError as error:
             raise ValueError('SSH connection failed: ' + error.stderr.strip()[:1000]) from None
         metadata = json.loads(response.stdout)
+        if protocol == 'hedioum' and 'hedioum' not in metadata.get('capabilities', []):
+            raise ValueError('Update the foreign server to PoolBridge 0.5 first: sudo poolbridge update')
         if protocol != 'ssh':
             if metadata.get('control_version') == 1:
                 metadata = control_request(cfg, protocol)
@@ -209,8 +211,24 @@ def connect(address, token, identifier, protocol='zero', pool_size=4):
             remote['address'] = remote['pool_addresses'][0]
             remote['pool_size'] = pool_size
             zero_link(remote)
-        elif protocol == 'ssh':
+        elif protocol in ('ssh', 'hedioum'):
             link(remote)
+            if protocol == 'hedioum':
+                import hedioum_transport as hd
+                exits = metadata.get('hedioum_exits', [])
+                if not 1 <= len(exits) <= 16:
+                    raise ValueError('Foreign Hedioum exits unavailable')
+                sockets = []
+                try:
+                    for _ in exits:
+                        sock = socket.socket(); sock.bind(('127.0.0.1', 0)); sockets.append(sock)
+                    remote['socks_exits'] = {e['id']: f'127.0.0.1:{s.getsockname()[1]}' for e,s in zip(exits,sockets)}
+                finally:
+                    for sock in sockets: sock.close()
+                remote['hedioum_ports'] = {e['id']: int(e['port']) for e in exits}
+                if any(not 1024 <= p <= 65535 for p in remote['hedioum_ports'].values()):
+                    raise ValueError('Invalid foreign Hedioum ports')
+                hd.link(remote)
         else:
             import hysteria_transport
             available = metadata.get('hysteria_ports') or {}
@@ -223,8 +241,10 @@ def connect(address, token, identifier, protocol='zero', pool_size=4):
         import manager as m
         for candidate in remote.get('pool_addresses', [remote['address']]):
             try:
-                m.inventory(dict(remote, address=candidate, pool_addresses=[], timeout=5))
+                m.inventory(dict(remote, address=candidate, pool_addresses=[], timeout=15 if protocol == 'hedioum' else 5))
             except (OSError, ValueError) as error:
+                if protocol == 'hedioum':
+                    raise ValueError(str(error)) from None
                 suffix = f' UDP {remote.get("hysteria_port")} on foreign server; inspect firewall/provider and poolbridge-{protocol}' if protocol.startswith('hysteria') else ' SSH/TCP path'
                 raise ValueError(f'Authenticated transport check failed ({type(error).__name__}). Check{suffix}. Previous connection preserved.') from None
         return remote
@@ -283,6 +303,8 @@ WantedBy=multi-user.target
 
 def remove(identifier, keep_keys=False):
     identifier = remote_id(identifier)
+    import hedioum_transport as hd
+    hd.remove(identifier)
     for suffix in [''] + [f'-{i}' for i in range(1, 8)]:
         unit = f'poolbridge-link-{identifier}{suffix}.service'
         if (UNITS / unit).exists():
@@ -295,20 +317,26 @@ def remove(identifier, keep_keys=False):
 
 def restore(config):
     import hysteria_transport
+    import hedioum_transport as hd
     if config['role'] == 'foreign' and config.get('ssh_port'):
         server(config)
         hysteria_transport.server(config)
+        hd.server(config)
     for remote in config.get('remotes', []):
         if remote.get('transport') == 'zero':
             zero_link(remote)
-        elif remote.get('transport') == 'ssh':
+        elif remote.get('transport') in ('ssh', 'hedioum'):
             link(remote)
+            if remote.get('transport') == 'hedioum':
+                hd.link(remote)
         elif remote.get('transport') in hysteria_transport.PROTOCOLS:
             hysteria_transport.link(remote)
 
 
 def uninstall():
     import hysteria_transport
+    import hedioum_transport as hd
+    hd.uninstall()
     hysteria_transport.uninstall()
     for path in UNITS.glob('poolbridge-link-*.service'):
         identifier = path.name[len('poolbridge-link-'):-len('.service')]

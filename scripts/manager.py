@@ -56,13 +56,19 @@ def save(config):
             run('systemctl', 'restart', SERVICE)
             time.sleep(1)
             run('systemctl', 'is-active', '--quiet', SERVICE)
-        except (subprocess.CalledProcessError, OSError):
+            if config.get('role') == 'foreign' and 'hedioum_ports' in config:
+                import hedioum_transport as hd
+                hd.server(config)
+        except (subprocess.CalledProcessError, OSError, ValueError, RuntimeError):
             if old is not None:
                 atomic_bytes(CONFIG, old)
                 try:
                     run('systemctl', 'reset-failed', SERVICE)
                     run('systemctl', 'restart', SERVICE)
-                except (subprocess.CalledProcessError, OSError):
+                    if config.get('role') == 'foreign' and 'hedioum_ports' in config:
+                        import hedioum_transport as hd
+                        hd.server(json.loads(old))
+                except (subprocess.CalledProcessError, OSError, ValueError, RuntimeError):
                     raise RuntimeError('Previous configuration restored, but service restart failed. See: journalctl -u poolbridge -n 50') from None
             else:
                 CONFIG.unlink(missing_ok=True)
@@ -223,6 +229,9 @@ def split_address(address):
 
 
 def inventory(remote):
+    if remote.get('transport') == 'hedioum':
+        import hedioum_transport as hd
+        hd.probe(remote, remote.get('timeout', 15))
     addresses = remote.get('pool_addresses')
     if addresses:
         import concurrent.futures
@@ -257,7 +266,12 @@ def inventory(remote):
         payload = response.read(1024*1024 + 1)
         if len(payload) > 1024*1024:
             raise ValueError('Inventory too large')
-        return json.loads(payload)
+        result = json.loads(payload)
+        if remote.get('transport') == 'hedioum':
+            for key in ('active_connections', 'total_connections', 'bytes_upload', 'bytes_download'):
+                result[key] = None
+            result['counters_available'] = False
+        return result
     finally:
         connection.close()
 
@@ -284,10 +298,10 @@ def add_remote(config):
             # Validate before prompting for the secret.
             ssh_transport.endpoint(address or '')
             token = getpass.getpass('API key / کلید ۲۰ کاراکتری: ').strip()
-            print('1) Zero (recommended: four independent SSH/TCP connections)\n2) SSH\n3) Hysteria 2 / QUIC\n4) Hysteria 2 / Salamander')
-            protocol = {'1': 'zero', '2': 'ssh', '3': 'hysteria2', '4': 'hysteria2-obfs'}.get(ask('Transport', '1'))
+            print('1) Zero (recommended: four independent SSH/TCP connections)\n2) SSH\n3) Hysteria 2 / QUIC\n4) Hysteria 2 / Salamander\n5) Hedioum / TLS pool')
+            protocol = {'1': 'zero', '2': 'ssh', '3': 'hysteria2', '4': 'hysteria2-obfs', '5': 'hedioum'}.get(ask('Transport', '1'))
             if not protocol:
-                raise ValueError('Select 1..4')
+                raise ValueError('Select 1..5')
             remote = ssh_transport.connect(address, token, secrets.token_hex(6), protocol)
         info = inventory(remote)
         remote['name'] = ask('Foreign server name', f"foreign-{len(config['remotes'])+1}")
@@ -295,7 +309,7 @@ def add_remote(config):
         candidate['remotes'].append(remote)
         add_mapping(candidate, remote, info)
     except BaseException:
-        if remote and remote.get('transport') in ('zero', 'ssh', 'hysteria2', 'hysteria2-obfs'):
+        if remote and remote.get('transport') in ('zero', 'ssh', 'hedioum', 'hysteria2', 'hysteria2-obfs'):
             ssh_transport.remove(remote['id'])
         raise
 
@@ -430,7 +444,7 @@ def menu():
                 config['remotes'].remove(r)
                 config['mappings'] = [m for m in config['mappings'] if m['remote_id'] != r['id']]
                 save(config)
-                if r.get('transport') in ('zero', 'ssh', 'hysteria2', 'hysteria2-obfs'):
+                if r.get('transport') in ('zero', 'ssh', 'hedioum', 'hysteria2', 'hysteria2-obfs'):
                     ssh_transport.remove(r['id'])
             elif option == '7':
                 xray(config)
@@ -454,7 +468,7 @@ def menu():
 
 def logs():
     subprocess.run(['journalctl', '-u', SERVICE, '-u', 'poolbridge-ssh', '-u', 'poolbridge-link-*',
-                    '-u', 'poolbridge-hysteria*', '-n', '120', '--no-pager'], check=False)
+                    '-u', 'poolbridge-hysteria*', '-u', 'poolbridge-hedioum-*', '-n', '120', '--no-pager'], check=False)
 
 
 def main():

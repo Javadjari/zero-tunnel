@@ -83,7 +83,7 @@ VERSION="$(tr -d '\r\n' < "$SOURCE/VERSION")"
 )
 install -m 0755 "$SOURCE/scripts/manager.py" "$TEMP/stage/manager.py"
 install -m 0644 "$SOURCE/scripts/ssh_transport.py" "$TEMP/stage/ssh_transport.py"
-for module in hysteria_transport operations monitor panel control; do
+for module in hysteria_transport hedioum_transport operations monitor panel control; do
     install -m 0644 "$SOURCE/scripts/$module.py" "$TEMP/stage/$module.py"
 done
 cp -a "$SOURCE/scripts/web" "$TEMP/stage/web"

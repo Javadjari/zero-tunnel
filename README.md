@@ -6,7 +6,7 @@
 
 [شروع نصب](#نصب) · [Zero چیست؟](#zero) · [پنل مدیریت](#پنل) · [اتصال 3x-ui](#اتصال-3x-ui) · [عیب‌یابی](#عیب‌یابی)
 
-`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `Go + Python` · `v0.4.0`
+`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `Go + Python` · `v0.5.0`
 
 [![Ubuntu integration tests](https://github.com/Javadjari/poolbridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Javadjari/poolbridge/actions/workflows/ci.yml)
 
@@ -15,6 +15,8 @@
 <div dir="rtl">
 
 ---
+
+> **تازه در 0.5:** گزینهٔ واقعی **Hedioum · TLS Pool** با باینری رسمی، نصب خودکار روی دو سرور و نمونهٔ مستقل برای هر IP خروجی. [راهنمای Hedioum](docs/HEDIOUM.md).
 
 ## شبکه‌ات را بر اساس خروجی بساز
 
@@ -69,6 +71,7 @@ Zero یک لایهٔ مدیریت انتقال بر پایهٔ **SSH استان�
 |---|---|---|
 | **Zero · پیشنهادی** | چند اتصال مستقل SSH / TCP | جریان‌های همزمان و دسترس‌پذیری مستقل از UDP |
 | **SSH** | یک اتصال دائمی SSH / TCP | مسیر ساده با مصرف اتصال کمتر |
+| **Hedioum · TLS Pool** | TLS mimic و Yamux روی TCP | هدیوم رسمی؛ یک نمونهٔ خارج برای هر IP خروجی |
 | **Hysteria 2** | QUIC / UDP | وقتی مسیر UDP سالم و قابل دسترس است |
 | **Hysteria 2 + Salamander** | QUIC / UDP با پوشاندن الگوی بسته‌ها | آزمایش مسیرهای دارای محدودیت QUIC عادی |
 | **TLS قدیمی** | TLS مستقیم / TCP | سازگاری با اتصال‌های ثبت‌شدهٔ قدیمی |
@@ -218,7 +221,7 @@ sudo poolbridge xray
 
 ## نگهداری، بدون نصب دوباره
 
-برای ارتقا به 0.4، یک‌بار **خارج و سپس ایران** را آپدیت کن. بعد از آن انتخاب انتقال از ایران، تنظیمات لازمِ خارج را انجام می‌دهد. اتصال‌های قبلی خودکار به Zero تبدیل نمی‌شوند؛ از پنل انتخابش کن.
+برای ارتقا به 0.5، یک‌بار **خارج و سپس ایران** را آپدیت کن. بعد از آن انتخاب انتقال از ایران، تنظیمات لازمِ خارج را انجام می‌دهد. اتصال‌های قبلی خودکار به Zero تبدیل نمی‌شوند؛ از پنل انتخابش کن.
 
 <div dir="ltr">
 
@@ -324,6 +327,6 @@ bash -n install.sh
 
 **PoolBridge · انتخاب خروجی، با کنترل و دید بهتر.**
 
-[راهنمای Zero](docs/ZERO.md) · [راهنمای پنل](docs/PANEL.md) · [GitHub خصوصی](docs/PRIVATE-GITHUB.md) · [ارتقای نسخه‌های قدیمی](docs/UPGRADE-0.2.md) · [وضعیت تست‌ها](https://github.com/Javadjari/poolbridge/actions)
+[راهنمای Zero](docs/ZERO.md) · [راهنمای Hedioum](docs/HEDIOUM.md) · [راهنمای پنل](docs/PANEL.md) · [GitHub خصوصی](docs/PRIVATE-GITHUB.md) · [ارتقای نسخه‌های قدیمی](docs/UPGRADE-0.2.md) · [وضعیت تست‌ها](https://github.com/Javadjari/poolbridge/actions)
 
 </div>

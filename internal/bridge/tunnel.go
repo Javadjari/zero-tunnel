@@ -237,6 +237,9 @@ func dialDestination(ctx context.Context, target string, source net.IP, allowPri
 }
 
 func openTunnel(remote Remote, exit, target string) (net.Conn, error) {
+	if remote.Transport == "hedioum" {
+		return openHedioum(remote, exit, target)
+	}
 	if remote.pool != nil {
 		return remote.pool.open(remote, exit, target)
 	}

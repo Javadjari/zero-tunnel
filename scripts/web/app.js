@@ -66,7 +66,7 @@ async function refresh(force=false){
 function field(name,title,value='',type='text',hint='',required=true){return `<label>${title}<input name="${name}" type="${type}" value="${esc(value)}" ${required?'required':''} ${type==='number'?'min="1024" max="65535"':'maxlength="256"'}>${hint?`<small>${hint}</small>`:''}</label>`;}
 function select(name,title,items,value){return `<label>${title}<select name="${name}">${items.map(([id,text])=>`<option value="${esc(id)}" ${id===value?'selected':''}>${esc(text)}</option>`).join('')}</select></label>`;}
 function modal(title,body,a='',data={}){action=a;extra=data;$('#modal-title').textContent=title;$('#modal-body').innerHTML=body;$('#form-error').textContent='';$('#modal-buttons').hidden=!a;$('#submit-action').disabled=false;$('#submit-action').textContent='ذخیره و اعمال';$('#job-progress').hidden=true;if(!$('#modal').open)$('#modal').showModal();}
-function exitFields(){return state.addresses.map((e,i)=>{const old=state.config?.exits?.find(p=>p.ip===e.ip);return `<div class="hint"><label><input type="checkbox" name="enabled-${i}" ${old||!state.config?'checked':''}>${mono(e.ip)} · ${esc(e.interface)}</label>${field('name-'+i,'نام خروجی',old?.name||'exit-'+(i+1),'text','',false)}</div>`;}).join('');}
+function exitFields(){if(state.inventory_at===null)return '<p class="notice">اسکن آدرس‌ها در حال انجام است؛ چند ثانیهٔ دیگر فرم را دوباره باز کن.</p>';return state.addresses.map((e,i)=>{const old=state.config?.exits?.find(p=>p.ip===e.ip);return `<div class="hint"><label><input type="checkbox" name="enabled-${i}" ${old||!state.config?'checked':''}>${mono(e.ip)} · ${esc(e.interface)}</label>${field('name-'+i,'نام خروجی',old?.name||'exit-'+(i+1),'text','',false)}</div>`;}).join('');}
 const stages={queued:'در صف اجرا',validate:'بررسی تنظیمات',connect:'اتصال امن به خارج',foreign_setup:'آماده‌سازی پروتکل روی خارج',services:'ساخت و راه‌اندازی سرویس‌ها',verify:'آزمایش اتصال و احراز هویت',save:'ثبت تنظیمات',restart:'راه‌اندازی هسته',complete:'عملیات کامل شد'};
 function jobProgress(job){
   const failed=job.state==='failed',done=job.state==='success',elapsed=Math.max(0,Math.floor((job.finished||Date.now()/1000)-job.time));
@@ -79,18 +79,21 @@ async function perform(a,data={}){
   if(busy)throw Error('یک عملیات در حال اجراست.');
   if(!$('#modal').open)modal('در حال اجرای عملیات','');
   busy=true;const started=Date.now()/1000;
-  jobProgress({state:'queued',stage:'queued',time:started,steps:[]});
+  let lastJob={state:'queued',stage:'queued',time:started,steps:[]};
+  const controls=[...$('#action-form').querySelectorAll('input,select,textarea,button')].map(el=>[el,el.disabled]);
+  controls.forEach(([el])=>el.disabled=true);
+  jobProgress(lastJob);
   try{
     const{id}=await api('action',{action:a,data});
     for(let i=0;i<360;i++){
       await new Promise(r=>setTimeout(r,1000));let job;
       try{job=await api('jobs/'+id);}catch(e){if(a==='panel_settings'){const target='/'+String(data.path).replace(/^\/+|\/+$/g,'')+'/';location.href=`https://${location.hostname}:${data.port}${target}`;return;}throw e;}
-      jobProgress(job);
+      lastJob=job;jobProgress(job);
       if(job.state==='failed')throw Error(job.error);
       if(job.state==='success')return job.result;
     }
     throw Error('عملیات هنوز در سرور ادامه دارد؛ برای نتیجه لاگ‌ها را بررسی کن.');
-  }finally{busy=false;}
+  }catch(error){jobProgress({...lastJob,state:'failed',finished:Date.now()/1000});throw error;}finally{busy=false;controls.forEach(([el,disabled])=>el.disabled=disabled);}
 }
 function protocolOptions(current='zero',size=4){
   return select('protocol','نوع اتصال',state.protocols.map(p=>[p.id,p.name+(p.recommended?' — پیشنهادی':'')]),current)+`<div id="protocol-detail" class="protocol-detail"></div><div id="zero-options">${select('pool_size','تعداد اتصال‌های Zero',[[2,'۲'],[4,'۴ · پیش‌فرض'],[6,'۶'],[8,'۸']],size)}</div>`;

@@ -9,6 +9,8 @@ import re
 import secrets
 import socket
 import subprocess
+import time
+import ssl
 from contextvars import ContextVar
 
 PROGRESS = ContextVar('management_progress', default=None)
@@ -288,10 +290,16 @@ def execute(action, data):
             m.ssh_transport.restore(config)
             progress('restart')
             m.run('systemctl', 'restart', m.SERVICE)
+            time.sleep(1)
             m.run('systemctl', 'is-active', '--quiet', m.SERVICE)
             progress('verify')
             failures = []
-            for remote in config.get('remotes', []):
+            targets = config.get('remotes', [])
+            if config['role'] == 'foreign':
+                der = ssl.PEM_cert_to_DER_cert(Path(config['cert']).read_text())
+                targets = [{'name': 'local API', 'address': '127.0.0.1:'+config['listen'].rsplit(':', 1)[1],
+                            'token': config['token'], 'fingerprint': hashlib.sha256(der).hexdigest()}]
+            for remote in targets:
                 try:
                     m.inventory(dict(remote, timeout=5))
                 except (OSError, ValueError, subprocess.SubprocessError):

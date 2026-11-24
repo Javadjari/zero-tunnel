@@ -230,6 +230,7 @@ def execute(action, data):
             return secret_info(config)
         elif action == 'restart':
             m.ssh_transport.restore(config)
+            m.run('systemctl', 'reset-failed', m.SERVICE)
             m.run('systemctl', 'restart', m.SERVICE)
         elif action == 'update':
             # Run independently of panel.service so updating the panel cannot kill its installer.

@@ -152,7 +152,7 @@ rollback() {
     fi
     if [[ -f "$TEMP/previous.panel.json" ]]; then cp -a "$TEMP/previous.panel.json" /etc/poolbridge/panel.json; else rm -f /etc/poolbridge/panel.json; fi
     systemctl daemon-reload
-    if ((WAS_ACTIVE)); then systemctl start poolbridge.service; fi
+    if ((WAS_ACTIVE)); then systemctl reset-failed poolbridge.service; systemctl start poolbridge.service; fi
     if ((PANEL_ACTIVE)); then systemctl start poolbridge-panel.service; fi
     exit 1
 }
@@ -166,6 +166,7 @@ install -m 0755 "$TEMP/launcher" /usr/local/bin/poolbridge
 systemctl daemon-reload
 if [[ -f "$CONFIG" ]]; then
     systemctl enable poolbridge.service
+    systemctl reset-failed poolbridge.service
     systemctl restart poolbridge.service
     sleep 2
     systemctl is-active --quiet poolbridge.service

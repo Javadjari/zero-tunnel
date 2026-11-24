@@ -52,13 +52,18 @@ def save(config):
         os.replace(temporary, CONFIG)
         try:
             run('systemctl', 'enable', SERVICE)
+            run('systemctl', 'reset-failed', SERVICE)
             run('systemctl', 'restart', SERVICE)
             time.sleep(1)
             run('systemctl', 'is-active', '--quiet', SERVICE)
         except (subprocess.CalledProcessError, OSError):
             if old is not None:
                 atomic_bytes(CONFIG, old)
-                run('systemctl', 'restart', SERVICE)
+                try:
+                    run('systemctl', 'reset-failed', SERVICE)
+                    run('systemctl', 'restart', SERVICE)
+                except (subprocess.CalledProcessError, OSError):
+                    raise RuntimeError('Previous configuration restored, but service restart failed. See: journalctl -u poolbridge -n 50') from None
             else:
                 CONFIG.unlink(missing_ok=True)
                 subprocess.run(['systemctl', 'disable', '--now', SERVICE], check=False)
@@ -417,6 +422,7 @@ def menu():
                 xray(config)
             elif option == '8':
                 ssh_transport.restore(config)
+                run('systemctl', 'reset-failed', SERVICE)
                 run('systemctl', 'restart', SERVICE)
             elif option == '9':
                 subprocess.run(['journalctl', '-u', SERVICE, '-n', '60', '--no-pager'], check=False)

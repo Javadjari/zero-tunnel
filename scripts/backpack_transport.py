@@ -31,6 +31,19 @@ def install():
     if BINARY.is_file() and file_hash(BINARY) == BINARY_SHA[arch]:
         return
     BINARY.parent.mkdir(parents=True, exist_ok=True)
+    cache = Path('/var/cache/poolbridge')/('backpack-'+VERSION+'-linux-'+arch)
+    if cache.is_file() and file_hash(cache) == BINARY_SHA[arch]:
+        fd, temporary = tempfile.mkstemp(dir=BINARY.parent, prefix='.backpack-cache-')
+        os.close(fd)
+        try:
+            shutil.copyfile(cache, temporary)
+            if file_hash(Path(temporary)) != BINARY_SHA[arch]:
+                raise ValueError('BackPack cache changed while copying')
+            os.chmod(temporary, 0o755)
+            os.replace(temporary, BINARY)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
+        return
     with tempfile.TemporaryDirectory(dir=BINARY.parent, prefix='.backpack-') as folder:
         archive = Path(folder)/'release.tar.gz'
         url = 'https://github.com/AminMGMT/BackPack/releases/download/'+VERSION+'/backpack_linux_'+arch+'.tar.gz'
@@ -54,6 +67,15 @@ def install():
                 shutil.copyfileobj(source, output, 262144)
         if file_hash(target) != BINARY_SHA[arch]:
             raise ValueError('Pinned BackPack executable checksum mismatch')
+        cache.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd, temporary = tempfile.mkstemp(dir=cache.parent, prefix='.backpack-')
+        os.close(fd)
+        try:
+            shutil.copyfile(target, temporary)
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, cache)
+        finally:
+            Path(temporary).unlink(missing_ok=True)
         target.chmod(0o755)
         os.replace(target, BINARY)
 
@@ -100,6 +122,8 @@ def service(role, identifier, values):
     path = folder/(role+'-'+identifier+'.toml')
     ssh.write(path, config_text(role, values))
     unit = PREFIX+role+'-'+identifier+'.service'
+    host, _ = ssh.endpoint(values['callback'])
+    network = 'IPAddressDeny=any\nIPAddressAllow=127.0.0.1 ::1 '+host+'\n' if role == 'client' else ''
     ssh.write(ssh.UNITS/unit, f'''[Unit]
 Description=PoolBridge isolated BackPack {role}
 After=network-online.target
@@ -120,10 +144,14 @@ OOMScoreAdjust=400
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
 PrivateTmp=true
 ReadWritePaths={folder}
 CapabilityBoundingSet=
-UMask=0077
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+{network}UMask=0077
 [Install]
 WantedBy=multi-user.target
 ''', 0o644)
@@ -182,6 +210,16 @@ def restore(config):
             service('client', identifier, dict(value, secret=secret(config['token'], identifier)))
     for remote in config.get('remotes', []):
         if remote.get('transport') == 'backpack': link(remote)
+    if config.get('role') == 'iran':
+        active = {r['id'] for r in config.get('remotes', [])}
+        for marker in (ssh.ETC/'ssh').glob('*/backpack.json'):
+            identifier = marker.parent.name
+            if identifier in active: continue
+            try:
+                ssh.control_call(marker.parent/'client.conf', {'action': 'backpack_remove', 'id': ssh.remote_id(identifier)}, timeout=10)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                continue
+            shutil.rmtree(marker.parent)
 
 
 def sync_foreign(remote):
@@ -193,4 +231,7 @@ def sync_foreign(remote):
 def uninstall():
     for path in list(ssh.UNITS.glob(PREFIX+'*.service')):
         role, identifier = path.stem[len(PREFIX):].split('-', 1)
-        stop(role, identifier)
+        if role == 'server':
+            ssh.remove(identifier, keep_keys=True)
+        else:
+            stop(role, identifier)

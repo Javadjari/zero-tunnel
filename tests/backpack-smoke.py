@@ -82,6 +82,13 @@ try:
             config['mappings'].append({'listen': '127.0.0.1:'+str(port), 'name': exit_['name'], 'remote_id': remote['id'], 'exit_id': exit_['id']})
         m.save(config)
         for index, port in enumerate(ports): transfer(port, foreign['exits'][index]['ip'])
+        # Rebuild only the Iran side from saved state, including deleted SSH
+        # identities; the foreign peer reconnects without visiting its panel.
+        for name in ('identity', 'known_hosts', 'client.conf'):
+            (m.ssh_transport.ETC/'ssh'/remote['id']/name).unlink()
+        m.ssh_transport.restore(m.load())
+        m.ssh_transport.wait_ready(remote)
+        transfer(ports[0], foreign['exits'][0]['ip'])
         units = [bp.PREFIX+'server-'+remote['id']+'.service', bp.PREFIX+'client-'+remote['id']+'.service']
         def prop(unit, key):
             return subprocess.check_output(['systemctl', 'show', unit, '--property='+key, '--value'], text=True).strip()

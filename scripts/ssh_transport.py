@@ -216,6 +216,7 @@ def connect(address, token, identifier, protocol='ssh', backpack=None):
             backpack = backpack or {}
             remote['backpack'] = {'callback': bp.callback(backpack.get('callback', ''), local_config.get('allow_private', False)),
                                   'mode': bp.mode(backpack.get('mode', 'tcpmux'))}
+            ops.free_port(preferred=endpoint(remote['backpack']['callback'])[1])
             # Store enough to clean up a failed enrollment using the same pinned
             # SSH identity; no token is sent through process arguments.
             write(folder/'backpack.json', json.dumps(remote['backpack']))

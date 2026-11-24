@@ -61,6 +61,22 @@ class PanelSecurity(unittest.TestCase):
             self.assertEqual(self.request(path)[0], 401)
         self.assertEqual(self.request('api/action', {'action': 'restart'})[0], 401)
 
+    def test_local_vazir_font_is_cacheable_and_has_no_auth_data(self):
+        connection = http.client.HTTPConnection(self.address, timeout=5)
+        connection.request('GET', '/private-test/fonts/Vazir-Variable.woff2')
+        response = connection.getresponse()
+        body, etag = response.read(), response.getheader('ETag')
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.getheader('Content-Type'), 'font/woff2')
+        self.assertIn('immutable', response.getheader('Cache-Control'))
+        self.assertEqual(body[:4], b'wOF2')
+        self.assertLess(len(body), 50*1024)
+        connection.request('GET', '/private-test/fonts/Vazir-Variable.woff2', headers={'If-None-Match': etag})
+        response = connection.getresponse()
+        self.assertEqual(response.status, 304)
+        self.assertEqual(response.read(), b'')
+        connection.close()
+
     def test_csrf_and_origin_required_before_any_mutation(self):
         cookie, token = self.sign_in()
         with patch.object(panel, 'start_job') as execute:

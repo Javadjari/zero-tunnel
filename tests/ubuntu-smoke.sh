@@ -75,5 +75,15 @@ bash install.sh --no-setup
 systemctl is-active --quiet poolbridge
 systemctl is-active --quiet poolbridge-ssh
 systemctl is-active --quiet poolbridge-panel
+python3 - <<'PY'
+import sys
+from unittest.mock import patch
+sys.path.insert(0, '/usr/local/lib/poolbridge')
+import backpack_transport as bp
+with patch.object(bp.urllib.request, 'urlopen', side_effect=AssertionError('Offline reinstall must use the pinned cache')):
+    bp.install()
+print('BackPack pinned cache reused after uninstall/reinstall without a network download.')
+PY
 poolbridge uninstall --purge
 [[ ! -e /etc/poolbridge ]]
+[[ ! -e /var/cache/poolbridge ]]

@@ -76,9 +76,9 @@ VERSION="$(tr -d '\r\n' < "$SOURCE/VERSION")"
 [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+([a-zA-Z0-9.-]*)$ ]] || { echo 'Invalid VERSION'; exit 1; }
 (
     cd "$TEMP/stage/source"
-    export CGO_ENABLED=0
-    go test ./...
-    go build -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$TEMP/stage/poolbridge-core" ./cmd/poolbridge
+    export CGO_ENABLED=0 GOMAXPROCS=2 GOMEMLIMIT=96MiB
+    go test -p 1 ./...
+    go build -p 1 -trimpath -ldflags "-s -w -X main.version=$VERSION" -o "$TEMP/stage/poolbridge-core" ./cmd/poolbridge
     python3 -m unittest discover -s tests -p 'test_*.py'
 )
 install -m 0755 "$SOURCE/scripts/manager.py" "$TEMP/stage/manager.py"

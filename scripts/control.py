@@ -59,6 +59,7 @@ def dispatch(request):
             if config.get('role') != 'foreign':
                 raise ValueError('BackPack control requires foreign role')
             if apply:
+                m.run('systemctl', 'start', m.SERVICE, capture_output=True, timeout=15)
                 bp.apply_foreign(config, request['id'], request['callback'], request['mode'])
             else:
                 bp.remove_foreign(config, request['id'])

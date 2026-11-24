@@ -97,7 +97,7 @@ async function perform(a,data={}){
 }
 function protocolOptions(current='ssh',backpack={}){
   const host=backpack.callback?.replace(/^\[/,'').replace(/\]?:[0-9]+$/,'')||state.addresses.find(a=>!a.ip.includes(':'))?.ip||'';
-  const port=backpack.callback?.match(/:([0-9]+)$/)?.[1]||50329;
+  const used=new Set((state.config?.remotes||[]).map(r=>Number(r.backpack?.callback?.match(/:([0-9]+)$/)?.[1])));let suggested=50329;while(used.has(suggested))suggested++;const port=backpack.callback?.match(/:([0-9]+)$/)?.[1]||suggested;
   return select('protocol','نوع اتصال',state.protocols.map(p=>[p.id,p.name+(p.recommended?' · پیشنهادی':'')]),current)+'<div id="protocol-detail" class="protocol-detail"></div><div id="backpack-options">'+select('bp_mode','انتقال BackPack',[['tcpmux','TCPMux · چند جریان روی pool کوچک'],['tcp','TCP · اتصال مستقل برای هر جریان']],backpack.mode||'tcpmux')+field('bp_ip','IP قابل‌دسترسی سرور ایران',host,'text','خارج باید بتواند به این IP وصل شود؛ IP پشت NAT را در صورت نیاز اصلاح کن.')+field('bp_port','پورت TCP موتور در ایران',port,'number','پورت آزاد؛ در فایروال ایران برای IP خارج مجاز شود.')+'</div>';
 }
 function syncProtocol(){
@@ -105,7 +105,7 @@ function syncProtocol(){
   const protocol=state.protocols.find(p=>p.id===select.value);if(!protocol)return;
   const isBackpack=protocol.id==='backpack';$('#backpack-options').hidden=!isBackpack;
   $('#backpack-options').querySelectorAll('input,select').forEach(input=>{input.disabled=!isBackpack;});
-  $('#protocol-detail').innerHTML='<h3>'+esc(protocol.name)+'</h3><p>'+esc(protocol.description)+'</p><small>'+(isBackpack?'جهت اتصال: خارج ← ایران؛ تنظیم خارج خودکار است. دادهٔ کاربران داخل TLS پین‌شده عبور می‌کند.':'جهت کنترل و ثبت: ایران ← خارج. اتصال پیش از جایگزینی با TLS و API بررسی می‌شود.')+'</small>';
+  $('#protocol-detail').innerHTML='<h3>'+esc(protocol.name)+'</h3><p>'+esc(protocol.description)+'</p><small>'+(isBackpack?'سرور خارج به ایران وصل می‌شود؛ تنظیم خارج خودکار است. دادهٔ کاربران داخل TLS پین‌شده عبور می‌کند.':'کنترل و ثبت از ایران به خارج انجام می‌شود. اتصال پیش از جایگزینی با TLS و API بررسی می‌شود.')+'</small>';
 }
 
 function syncHedioumMode(){const mimic=$('#action-form [name=mimic]'),sni=$('#action-form [name=server_name]');if(!mimic||!sni)return;const tls=mimic.value==='tls';sni.closest('label').hidden=!tls;sni.disabled=!tls;}

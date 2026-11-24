@@ -9,6 +9,15 @@ import re
 import secrets
 import socket
 import subprocess
+from contextvars import ContextVar
+
+PROGRESS = ContextVar('management_progress', default=None)
+
+
+def progress(stage):
+    callback = PROGRESS.get()
+    if callback:
+        callback(stage)
 
 CATALOG = [
     {'id': 'zero', 'name': 'Zero · SSH Pool', 'recommended': True, 'network': 'TCP', 'description': 'چهار اتصال مستقل گرم؛ تقسیم جریان‌ها، پایش سلامت و بازیابی خودکار؛ بدون نیاز به UDP'},
@@ -91,6 +100,7 @@ def execute(action, data):
     import manager as m
     import hysteria_transport as hy
     with locked():
+        progress('validate')
         config = m.load() if m.CONFIG.exists() else None
         if action == 'setup':
             if config:
@@ -134,14 +144,17 @@ def execute(action, data):
             protocol = data['protocol']
             if protocol not in [p['id'] for p in CATALOG] or not remote.get('endpoint'):
                 raise ValueError('Re-enroll legacy TLS connections with main IP and API key')
+            progress('connect')
             replacement = m.ssh_transport.connect(remote['endpoint'], remote['token'], secrets.token_hex(6), protocol, data.get('pool_size', 4))
             try:
+                progress('verify')
                 m.inventory(replacement)
                 replacement['name'] = remote['name']
                 config['remotes'][config['remotes'].index(remote)] = replacement
                 for mapping in config['mappings']:
                     if mapping['remote_id'] == remote['id']:
                         mapping['remote_id'] = replacement['id']
+                progress('save')
                 m.save(config)
             except BaseException:
                 m.ssh_transport.remove(replacement['id'])
@@ -232,7 +245,62 @@ def execute(action, data):
                     m.save(previous)
                     raise
             return secret_info(config)
+        elif action == 'hedioum_ports':
+            import hedioum_transport as hd
+            if config['role'] != 'foreign':
+                raise ValueError('Configure Hedioum TCP ports on the foreign server')
+            previous = copy.deepcopy(config)
+            ports = data.get('ports')
+            if not isinstance(ports, dict) or set(ports) != {e['id'] for e in config['exits']}:
+                raise ValueError('Specify a TCP port for every current exit')
+            ports = {key: number(value) for key, value in ports.items()}
+            if len(set(ports.values())) != len(ports):
+                raise ValueError('Each Hedioum exit needs a distinct TCP port')
+            for key, port in ports.items():
+                if config.get('hedioum_ports', {}).get(key) != port:
+                    free_port(preferred=port)
+            progress('services')
+            config['hedioum_ports'] = ports
+            try:
+                hd.server(config)
+                m.atomic_bytes(m.CONFIG, json.dumps(config).encode())
+            except BaseException:
+                hd.server(previous)
+                raise
+            return {'message': 'Hedioum TCP ports saved. Allow them in the provider firewall, then reselect Hedioum on Iran.'}
+        elif action == 'repair':
+            # Rebuild only owned services; never touch an independent Hedioum
+            # install, system SSH, credentials, or user mappings.
+            progress('validate')
+            m.run(m.CORE, 'check', '-config', str(m.CONFIG), capture_output=True)
+            progress('services')
+            units = [m.SERVICE]
+            units += [p.name for pattern in ('poolbridge-link-*.service', 'poolbridge-hedioum-*.service',
+                      'poolbridge-hysteria*.service', 'poolbridge-ssh.service') for p in m.ssh_transport.UNITS.glob(pattern)]
+            m.run('systemctl', 'reset-failed', *sorted(set(units)))
+            template = (m.SOURCE / 'scripts' / 'poolbridge.service').read_text()
+            m.ssh_transport.write(m.ssh_transport.UNITS / m.SERVICE, template, 0o644)
+            m.run('systemctl', 'daemon-reload')
+            # Force regeneration even when a vendor unit is active but unhealthy.
+            for path in m.ssh_transport.UNITS.glob('poolbridge-hedioum-*.service'):
+                if '-probe-' not in path.name:
+                    m.run('systemctl', 'stop', path.name)
+            m.ssh_transport.restore(config)
+            progress('restart')
+            m.run('systemctl', 'restart', m.SERVICE)
+            m.run('systemctl', 'is-active', '--quiet', m.SERVICE)
+            progress('verify')
+            failures = []
+            for remote in config.get('remotes', []):
+                try:
+                    m.inventory(dict(remote, timeout=5))
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    failures.append(remote['name'])
+            if failures:
+                return {'message': 'Services rebuilt; unreachable connections: '+', '.join(failures)+'. Check transport ports and service logs.', 'degraded': True}
+            return {'message': 'Backend rebuilt and checked. Settings, keys, SOCKS ports and independent Hedioum preserved.'}
         elif action == 'restart':
+            progress('services')
             m.ssh_transport.restore(config)
             m.run('systemctl', 'reset-failed', m.SERVICE)
             m.run('systemctl', 'restart', m.SERVICE)

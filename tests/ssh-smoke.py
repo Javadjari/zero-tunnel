@@ -27,6 +27,11 @@ identifier = secrets.token_hex(6)
 remote = transport.connect('127.0.0.1:19444', config['token'], identifier, 'ssh')
 try:
     assert m.inventory(remote)['exits'][0]['id'] == 'test'
+    # Restore must reconstruct deleted derived identities and client config.
+    for name in ('identity', 'known_hosts', 'client.conf'):
+        (transport.ETC/'ssh'/identifier/name).unlink()
+    transport.restore({'role': 'iran', 'remotes': [remote]})
+    assert m.inventory(remote)['exits'][0]['id'] == 'test'
     # Legacy API keys continue working, including through the new transport.
     assert m.inventory(dict(remote, token=legacy))['exits'][0]['id'] == 'test'
     # All remote commands are replaced by public metadata; no shell access.

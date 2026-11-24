@@ -91,35 +91,7 @@ cp -a "$SOURCE/scripts/web" "$TEMP/stage/web"
 # Check compatibility with the live configuration before stopping the running daemon.
 if [[ -f "$CONFIG" ]]; then "$TEMP/stage/poolbridge-core" check -config "$CONFIG"; fi
 install -d -m 0700 /etc/poolbridge
-cat > "$TEMP/service" <<'UNIT'
-[Unit]
-Description=PoolBridge TLS multi-IP SOCKS5 tunnel
-After=network-online.target
-Wants=network-online.target
-StartLimitIntervalSec=60
-StartLimitBurst=5
-
-[Service]
-Type=simple
-ExecStart=/usr/local/lib/poolbridge/poolbridge-core serve -config /etc/poolbridge/config.json
-Restart=on-failure
-RestartSec=3
-LimitNOFILE=131072
-TimeoutStopSec=10
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
-CapabilityBoundingSet=
-UMask=0077
-
-[Install]
-WantedBy=multi-user.target
-UNIT
+install -m 0644 "$SOURCE/scripts/poolbridge.service" "$TEMP/service"
 cat > "$TEMP/launcher" <<'SH'
 #!/bin/sh
 exec python3 /usr/local/lib/poolbridge/manager.py "$@"

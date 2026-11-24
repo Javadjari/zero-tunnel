@@ -68,8 +68,9 @@ class Monitor:
         try:
             info = m.inventory(dict(remote, timeout=5))
             return {'online': True, 'latency_ms': round((time.monotonic()-started)*1000), 'checked_at': time.time(), **info}
-        except Exception:
-            return {'online': False, 'checked_at': time.time(), 'error': 'API unreachable; inspect tunnel logs'}
+        except Exception as error:
+            message = str(error)[:450] if isinstance(error, ValueError) else 'API unreachable; inspect tunnel logs'
+            return {'online': False, 'checked_at': time.time(), 'error': message}
 
     def loop(self):
         import manager as m

@@ -58,6 +58,30 @@ for _ in range(20):
     time.sleep(0.5)
 else:
     raise AssertionError('Panel action did not finish')
+# Repair a broken owned core unit using the authenticated job API. Configuration
+# and the independent upstream installation must remain byte-identical.
+before = panel.m.CONFIG.read_bytes()
+vendor = Path('/etc/hedioum/hedioum.json').read_bytes()
+unit = Path('/etc/systemd/system/poolbridge.service')
+unit.write_text('[Service]\nExecStart=/usr/bin/false\n')
+status, _, body = request('api/action', {'action': 'repair', 'data': {}}, cookie, csrf)
+assert status == 202, body
+job = json.loads(body)['id']
+for _ in range(120):
+    _, _, body = request('api/jobs/'+job, cookie=cookie)
+    value = json.loads(body)
+    if value['state'] in ('failed', 'success'):
+        assert value['state'] == 'success', value
+        assert value['stage'] == 'complete' and value['finished'] >= value['time']
+        assert any(step['stage'] == 'verify' for step in value['steps'])
+        break
+    time.sleep(.5)
+else:
+    raise AssertionError('Backend repair did not finish')
+assert panel.m.CONFIG.read_bytes() == before
+assert Path('/etc/hedioum/hedioum.json').read_bytes() == vendor
+subprocess.run(['systemctl', 'is-active', '--quiet', 'poolbridge'], check=True)
+assert '/usr/local/lib/poolbridge/poolbridge-core' in unit.read_text()
 assert request('api/logout', {}, cookie, csrf)[0] == 200
 assert request('api/state', cookie=cookie)[0] == 401
 print('HTTPS login, sessions, CSRF, secret redaction and real management action passed.')

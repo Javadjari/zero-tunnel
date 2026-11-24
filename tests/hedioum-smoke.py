@@ -91,6 +91,21 @@ try:
         except ValueError:time.sleep(0.5)
     else:raise AssertionError('Native Hedioum client failed to recover')
     relay(remote, config['exits'][0])
+    # Move only our managed listeners to explicitly selected free TCP ports.
+    import operations as ops
+    ports = {}
+    for exit_ in config['exits']:
+        port = ops.free_port()
+        while port in ports.values(): port = ops.free_port()
+        ports[exit_['id']] = port
+    ops.execute('hedioum_ports', {'ports': ports})
+    old_identifier = identifier
+    identifier = secrets.token_hex(6)
+    remote = m.ssh_transport.connect('127.0.0.1:'+str(config['ssh_port']), config['token'], identifier, 'hedioum')
+    m.ssh_transport.remove(old_identifier)
+    assert remote['hedioum_ports'] == ports
+    relay(remote, config['exits'][0])
+    assert marker.read_text() == '{"do_not_modify": true}'
     # Removed foreign exit must no longer have a listening managed server.
     reduced = m.load();reduced['exits'] = reduced['exits'][1:];m.save(reduced)
     removed = hd.PREFIX+'server-'+hd.exit_key('hedioum-a')+'.service'

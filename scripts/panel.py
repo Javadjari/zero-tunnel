@@ -196,7 +196,7 @@ def settings_action(data):
 
 def start_job(action, data):
     allowed = {'setup', 'add_remote', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
-               'save_exits', 'enable_protocols', 'key_info', 'restart', 'update', 'uninstall', 'backup', 'restore', 'panel_settings'}
+               'save_exits', 'enable_protocols', 'hedioum_ports', 'key_info', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings'}
     if action not in allowed:
         raise ValueError('Unknown action')
     with LOCK:
@@ -205,22 +205,31 @@ def start_job(action, data):
         identifier = secrets.token_hex(8)
         if len(JOBS) >= 100:
             JOBS.pop(next(iter(JOBS)))
-        JOBS[identifier] = {'id': identifier, 'action': action, 'state': 'queued', 'time': time.time()}
+        JOBS[identifier] = {'id': identifier, 'action': action, 'state': 'queued', 'time': time.time(), 'stage': 'queued', 'steps': []}
     def work():
+        def report(stage):
+            with LOCK:
+                job = JOBS[identifier]
+                if job['stage'] != stage:
+                    job['steps'].append({'stage': stage, 'time': time.time()})
+                job['stage'] = stage
+        context = ops.PROGRESS.set(report)
         with LOCK:
             JOBS[identifier]['state'] = 'running'
         audit(action, 'started')
         try:
             result = settings_action(data) if action == 'panel_settings' else ops.execute(action, data)
             with LOCK:
-                JOBS[identifier].update(state='success', result=result)
+                JOBS[identifier].update(state='success', stage='complete', finished=time.time(), result=result)
             audit(action, 'success')
         except Exception as error:
             # Do not reflect subprocess arguments/configuration or credentials.
             message = str(error)[:500] if isinstance(error, (ValueError, RuntimeError)) else 'Action failed. Inspect service logs for details.'
             with LOCK:
-                JOBS[identifier].update(state='failed', error=message)
+                JOBS[identifier].update(state='failed', finished=time.time(), error=message)
             audit(action, 'failed')
+        finally:
+            ops.PROGRESS.reset(context)
     EXECUTOR.submit(work)
     return identifier
 
@@ -230,6 +239,34 @@ class Server(ThreadingHTTPServer):
     allow_reuse_address = True
     request_queue_size = 32
     slots = threading.BoundedSemaphore(24)
+
+    def inventory(self, config):
+        # OS queries stay off the HTTP request path. Return the last sample
+        # immediately while a single background task refreshes it.
+        if not hasattr(self, 'inventory_lock'):
+            with LOCK:
+                if not hasattr(self, 'inventory_lock'):
+                    self.inventory_lock = threading.Lock()
+                    self.inventory_pool = ThreadPoolExecutor(max_workers=1)
+                    self.inventory_future = None
+                    self.inventory_key = None
+                    self.inventory_time = 0
+                    self.inventory_value = {'services': [], 'addresses': [], 'inventory_at': None}
+        key = json.dumps(public_config(config), sort_keys=True)
+        def collect():
+            return {'services': services(config), 'addresses': [{'ip': ip, 'interface': interface} for ip, interface in m.discover()],
+                    'inventory_at': time.time()}
+        with self.inventory_lock:
+            if self.inventory_future and self.inventory_future.done():
+                try:
+                    self.inventory_value = self.inventory_future.result()
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass
+                self.inventory_future = None
+            if self.inventory_future is None and (key != self.inventory_key or time.monotonic()-self.inventory_time > 10):
+                self.inventory_key, self.inventory_time = key, time.monotonic()
+                self.inventory_future = self.inventory_pool.submit(collect)
+            return dict(self.inventory_value)
 
     def get_request(self):
         connection, address = super().get_request()
@@ -317,7 +354,7 @@ class Handler(BaseHTTPRequestHandler):
                     audit_items = list(AUDIT)[:30]
                     jobs = [{key: job.get(key) for key in ('id', 'action', 'state', 'time', 'error')} for job in JOBS.values()][-20:]
                 return self.reply(200, {'config': public_config(config), 'metrics': self.server.monitor.snapshot(),
-                    'services': services(config), 'addresses': [{'ip': ip, 'interface': interface} for ip, interface in m.discover()],
+                    **self.server.inventory(config),
                     'protocols': ops.CATALOG, 'csrf': session['csrf'], 'username': self.server.settings['username'],
                     'panel': {key: self.server.settings[key] for key in ('port', 'path')}, 'version': (m.SOURCE/'VERSION').read_text().strip(),
                     'hostname': socket.gethostname(), 'audit': audit_items, 'jobs': jobs, 'time': time.time()})
@@ -423,7 +460,7 @@ def demo_state():
         **({'pool_health': [{'channel': n+1, 'online': True} for n in range(4)]} if i == 0 else {}),
         'active_connections': 124-i*40, 'exits': [{'id': 'one' if i == 0 else 'two', 'name': 'Exit '+str(i+1), 'ip': f'192.0.2.{10+i}'}]} for i, r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
-        'version': '0.5.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
+        'version': '0.6.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
         'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
 
 

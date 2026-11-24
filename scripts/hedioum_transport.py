@@ -9,6 +9,8 @@ import platform
 import secrets
 import socket
 import subprocess
+import shutil
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import urllib.request
 
@@ -19,6 +21,7 @@ BINARY = Path('/usr/local/lib/poolbridge/hedioum')
 DIGESTS = {'amd64': '993d30635732aac28d2c5ddbb15b3c111e5fb8c9b0bf51bbaf4579438a0f04c0',
            'arm64': '536d751a9f24b514a93deda119e150b569a299689ab0d434549792c9521926fa'}
 PREFIX = 'poolbridge-hedioum-'
+EXISTING_BINARIES = (Path('/usr/local/bin/hedioum-tunnel'), Path('/usr/bin/hedioum-tunnel'))
 
 
 def install():
@@ -27,6 +30,20 @@ def install():
         raise ValueError('Hedioum supports amd64/arm64 here')
     if BINARY.exists() and hashlib.sha256(BINARY.read_bytes()).hexdigest() == DIGESTS[arch]:
         return
+    # Reuse only the exact verified upstream executable. Copy it into our own
+    # installation; never adopt the vendor's configuration, service or nodes.
+    for candidate in EXISTING_BINARIES:
+        if candidate.is_file() and candidate.stat().st_size <= 100*1024*1024 and hashlib.sha256(candidate.read_bytes()).hexdigest() == DIGESTS[arch]:
+            BINARY.parent.mkdir(parents=True, exist_ok=True)
+            fd, temporary = tempfile.mkstemp(dir=BINARY.parent, prefix='.hedioum-')
+            os.close(fd)
+            try:
+                shutil.copyfile(candidate, temporary)
+                os.chmod(temporary, 0o755)
+                os.replace(temporary, BINARY)
+            finally:
+                Path(temporary).unlink(missing_ok=True)
+            return
     name = 'hedioum-tunnel' + ('-arm64' if arch == 'arm64' else '')
     BINARY.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=BINARY.parent, prefix='.hedioum-')
@@ -129,6 +146,9 @@ def server(config):
             if not 1024 <= port <= 65535:
                 raise ValueError('Invalid Hedioum port')
             service(PREFIX+'server-'+key+'.service', root('server', key), server_config(config, exit_, port))
+            # Upstream may stay alive after a listener error. Verify ownership
+            # rather than treating systemd's active state as a successful bind.
+            verify_listener(PREFIX+'server-'+key+'.service', port)
         for key in identifiers - set(desired):
             stop(PREFIX+'server-'+key+'.service')
     except BaseException:
@@ -190,14 +210,53 @@ def probe(remote, timeout=15):
         args += ['--property', prop]
     try:
         subprocess.run(['systemctl', 'is-active', '--quiet', PREFIX+'link-'+identifier+'.service'], check=True, capture_output=True)
+    except subprocess.SubprocessError:
+        raise ValueError('Hedioum local client is not active; inspect poolbridge-hedioum-link service logs. Previous connection preserved.') from None
+    try:
         for address in remote['socks_exits'].values():
             host, port = address.rsplit(':', 1)
             with socket.create_connection((host, int(port)), timeout=1):
                 pass
+    except OSError:
+        raise ValueError('Hedioum local SOCKS listener is unavailable; rebuild backend or inspect the Iran client service. Previous connection preserved.') from None
+    host, _ = ssh.endpoint(remote['endpoint'])
+    def reachable(port):
+        try:
+            with socket.create_connection((host, int(port)), timeout=3):
+                return None
+        except OSError:
+            return str(port)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        blocked = [port for port in pool.map(reachable, remote['hedioum_ports'].values()) if port]
+    if blocked:
+        raise ValueError('Hedioum foreign TCP unreachable: '+', '.join(blocked)+'. Allow these TCP ports in provider/firewall; verify foreign listeners. Previous connection preserved.')
+    try:
         subprocess.run([*args, '/hedioum', 'probe'], check=True, capture_output=True, timeout=timeout+8)
-    except (subprocess.SubprocessError, OSError):
+    except (subprocess.SubprocessError, OSError) as error:
         ports = ', '.join(str(p) for p in remote.get('hedioum_ports', {}).values())
-        raise ValueError('Hedioum authenticated pool probe failed; check TCP ports '+ports+' and poolbridge-hedioum service logs. Previous connection preserved.') from None
+        # Never reflect vendor stdout/stderr: it may contain configuration.
+        reason = 'TLS/authentication or Yamux probe failed'
+        output = (getattr(error, 'stdout', b'') or b'') + (getattr(error, 'stderr', b'') or b'')
+        text = output.decode(errors='replace').lower()
+        if isinstance(error, subprocess.TimeoutExpired) or 'timeout' in text or 'deadline' in text:
+            reason = 'TCP reachable, but TLS/authenticated probe timed out'
+        elif 'permission denied' in text or 'read-only file system' in text or 'namespace' in text:
+            reason = 'local isolated probe could not start; rebuild backend and inspect probe service logs'
+        raise ValueError('Hedioum '+reason+' (TCP '+ports+'). Inspect poolbridge-hedioum logs on both servers. Previous connection preserved.') from None
+
+
+def verify_listener(unit, port):
+    import time
+    result = subprocess.run(['systemctl', 'show', '--property=MainPID', '--value', unit],
+                            check=True, capture_output=True, text=True, timeout=5)
+    pid = result.stdout.strip()
+    for _ in range(20):
+        listeners = subprocess.run(['ss', '-H', '-ltnp', 'sport', '=', ':'+str(port)],
+                                   check=True, capture_output=True, text=True, timeout=5).stdout
+        if pid not in ('', '0') and 'pid='+pid+',' in listeners:
+            return
+        time.sleep(.1)
+    raise ValueError('Hedioum managed listener failed on TCP '+str(port)+'. Port may be occupied; choose another free port in the foreign panel. Independent Hedioum was preserved.')
 
 
 def stop(unit):

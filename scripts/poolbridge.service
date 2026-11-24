@@ -1,0 +1,27 @@
+[Unit]
+Description=PoolBridge TLS multi-IP SOCKS5 tunnel
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/local/lib/poolbridge/poolbridge-core serve -config /etc/poolbridge/config.json
+Restart=on-failure
+RestartSec=3
+LimitNOFILE=131072
+TimeoutStopSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

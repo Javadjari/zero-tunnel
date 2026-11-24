@@ -6,7 +6,7 @@
 
 [شروع نصب](#نصب) · [Zero چیست؟](#zero) · [پنل مدیریت](#پنل) · [اتصال 3x-ui](#اتصال-3x-ui) · [عیب‌یابی](#عیب‌یابی)
 
-`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `Go + Python` · `v0.5.0`
+`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `Go + Python` · `v0.6.0`
 
 [![Ubuntu integration tests](https://github.com/Javadjari/poolbridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Javadjari/poolbridge/actions/workflows/ci.yml)
 
@@ -16,7 +16,7 @@
 
 ---
 
-> **تازه در 0.5:** گزینهٔ واقعی **Hedioum · TLS Pool** با باینری رسمی، نصب خودکار روی دو سرور و نمونهٔ مستقل برای هر IP خروجی. [راهنمای Hedioum](docs/HEDIOUM.md).
+> **تازه در 0.6:** داشبورد سلامت مسیر و سرویس‌ها، نمودار بازه‌دار، نمایش مرحله‌های عملیات و **بازسازی بک‌اند با حفظ تنظیمات**. تنظیم TCP مستقل Hedioum و تشخیص جداگانهٔ مشکل پورت، سرویس و probe هم اضافه شده است. [راهنمای پنل](docs/PANEL.md) · [راهنمای Hedioum](docs/HEDIOUM.md).
 
 ## شبکه‌ات را بر اساس خروجی بساز
 

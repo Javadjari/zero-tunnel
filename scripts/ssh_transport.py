@@ -139,11 +139,38 @@ def remote_id(value):
     return value
 
 
+def client_files(folder, host, p, keys):
+    cfg = folder / 'client.conf'
+    write(folder / 'identity', keys['client_private'])
+    write(folder / 'known_hosts', 'poolbridge-foreign ' + keys['host_public'] + '\n')
+    write(cfg, f'''Host poolbridge
+HostName {host}
+Port {p}
+User root
+IdentityFile {folder / 'identity'}
+UserKnownHostsFile {folder / 'known_hosts'}
+GlobalKnownHostsFile /dev/null
+HostKeyAlias poolbridge-foreign
+StrictHostKeyChecking yes
+IdentitiesOnly yes
+BatchMode yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+RequestTTY no
+Compression no
+ExitOnForwardFailure yes
+ServerAliveInterval 20
+ServerAliveCountMax 3
+ConnectTimeout 10
+ConnectionAttempts 1
+''')
+
+
 def connect(address, token, identifier, protocol='zero', pool_size=4):
     if protocol not in ('zero', 'ssh', 'hedioum', 'hysteria2', 'hysteria2-obfs'):
         raise ValueError('Unsupported transport')
-    pool_size = int(pool_size)
-    if not 2 <= pool_size <= 8:
+    pool_size = int(pool_size) if protocol == 'zero' else 4
+    if protocol == 'zero' and not 2 <= pool_size <= 8:
         raise ValueError('Zero pool size must be 2..8')
     identifier = remote_id(identifier)
     host, p = endpoint(address)
@@ -154,29 +181,9 @@ def connect(address, token, identifier, protocol='zero', pool_size=4):
     folder.mkdir(parents=True, mode=0o700)
     cfg = folder / 'client.conf'
     try:
-        write(folder / 'identity', keys['client_private'])
-        write(folder / 'known_hosts', 'poolbridge-foreign ' + keys['host_public'] + '\n')
-        write(cfg, f'''Host poolbridge
-    HostName {host}
-    Port {p}
-    User root
-    IdentityFile {folder / 'identity'}
-    UserKnownHostsFile {folder / 'known_hosts'}
-    GlobalKnownHostsFile /dev/null
-    HostKeyAlias poolbridge-foreign
-    StrictHostKeyChecking yes
-    IdentitiesOnly yes
-    BatchMode yes
-    PasswordAuthentication no
-    KbdInteractiveAuthentication no
-    RequestTTY no
-    Compression no
-    ExitOnForwardFailure yes
-    ServerAliveInterval 20
-    ServerAliveCountMax 3
-    ConnectTimeout 10
-    ConnectionAttempts 1
-''')
+        import operations as ops
+        ops.progress('connect')
+        client_files(folder, host, p, keys)
         try:
             response = command('/usr/bin/ssh', '-F', str(cfg), 'poolbridge', 'info',
                                text=True, capture_output=True, timeout=25)
@@ -186,6 +193,7 @@ def connect(address, token, identifier, protocol='zero', pool_size=4):
         if protocol == 'hedioum' and 'hedioum' not in metadata.get('capabilities', []):
             raise ValueError('Update the foreign server to PoolBridge 0.5 first: sudo poolbridge update')
         if protocol != 'ssh':
+            ops.progress('foreign_setup')
             if metadata.get('control_version') == 1:
                 metadata = control_request(cfg, protocol)
             elif protocol == 'zero' or protocol not in (metadata.get('hysteria_ports') or {}):
@@ -200,6 +208,7 @@ def connect(address, token, identifier, protocol='zero', pool_size=4):
         remote = {'id': identifier, 'transport': protocol, 'endpoint': f'[{host}]:{p}' if ':' in host else f'{host}:{p}',
                   'address': f'127.0.0.1:{local}', 'token': token, 'fingerprint': pin,
                   'tls_port': tls_port}
+        ops.progress('services')
         if protocol == 'zero':
             sockets = []
             try:
@@ -239,6 +248,7 @@ def connect(address, token, identifier, protocol='zero', pool_size=4):
         # Starting systemd does not mean the authenticated forward is listening yet.
         # Verify pinned TLS AND API authentication, not merely the local socket.
         import manager as m
+        ops.progress('verify')
         for candidate in remote.get('pool_addresses', [remote['address']]):
             try:
                 m.inventory(dict(remote, address=candidate, pool_addresses=[], timeout=15 if protocol == 'hedioum' else 5))
@@ -323,6 +333,9 @@ def restore(config):
         hysteria_transport.server(config)
         hd.server(config)
     for remote in config.get('remotes', []):
+        if remote.get('endpoint') and remote.get('transport') in ('zero', 'ssh', 'hedioum', *hysteria_transport.PROTOCOLS):
+            host, port = endpoint(remote['endpoint'])
+            client_files(ETC / 'ssh' / remote_id(remote['id']), host, port, material(remote['token']))
         if remote.get('transport') == 'zero':
             zero_link(remote)
         elif remote.get('transport') in ('ssh', 'hedioum'):

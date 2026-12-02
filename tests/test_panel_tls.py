@@ -25,7 +25,7 @@ class CertificateLifecycle(unittest.TestCase):
         self.data = {'ip': '8.8.8.8', 'email': 'admin@example.com', 'agree': True}
 
     def test_validation_requires_public_ip_contact_and_explicit_terms(self):
-        for field, value in (('ip', '127.0.0.1'), ('ip', 'domain.example'), ('ip', '10.0.0.1'),
+        for field, value in (('ip', '127.0.0.1'), ('ip', 'domain.example'), ('ip', '10.0.0.1'), ('ip', '2606:4700:4700::1111%eth0'),
                              ('email', 'x\n--flag'), ('agree', False), ('webroot', 'relative')):
             with self.subTest(field=field, value=value), self.assertRaises(ValueError):
                 tls.validate({**self.data, field: value})

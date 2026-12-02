@@ -64,7 +64,7 @@ def validate(data):
         ip = ipaddress.ip_address(str(data.get('ip', '')).strip())
     except ValueError:
         raise ValueError('Enter the public IPv4 or IPv6 address used to open this panel') from None
-    if not ip.is_global:
+    if not ip.is_global or getattr(ip, 'scope_id', None) is not None:
         raise ValueError('A publicly routable IP is required')
     if data.get('agree') not in (True, 'on'):
         raise ValueError("Accept Let's Encrypt subscriber terms before requesting a certificate")

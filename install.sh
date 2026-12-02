@@ -33,6 +33,7 @@ packages=()
 command -v go >/dev/null || packages+=(golang-go)
 command -v python3 >/dev/null || packages+=(python3)
 command -v ip >/dev/null || packages+=(iproute2)
+command -v ping >/dev/null || packages+=(iputils-ping)
 command -v git >/dev/null || packages+=(git)
 command -v ssh >/dev/null || packages+=(openssh-client)
 [[ -x /usr/sbin/sshd ]] || packages+=(openssh-server)
@@ -83,10 +84,11 @@ VERSION="$(tr -d '\r\n' < "$SOURCE/VERSION")"
 )
 install -m 0755 "$SOURCE/scripts/manager.py" "$TEMP/stage/manager.py"
 install -m 0644 "$SOURCE/scripts/ssh_transport.py" "$TEMP/stage/ssh_transport.py"
-for module in hedioum_transport backpack_transport upgrade operations monitor panel control; do
+for module in hedioum_transport backpack_transport reverse_transport resource_budget upgrade operations monitor panel control credentials terminal_text latency; do
     install -m 0644 "$SOURCE/scripts/$module.py" "$TEMP/stage/$module.py"
 done
 cp -a "$SOURCE/scripts/web" "$TEMP/stage/web"
+cp -a "$SOURCE/scripts/vendor" "$TEMP/stage/vendor"
 "$TEMP/stage/poolbridge-core" version
 # Check compatibility with the live configuration before stopping the running daemon.
 if [[ -f "$CONFIG" ]]; then "$TEMP/stage/poolbridge-core" check -config "$CONFIG"; fi
@@ -111,7 +113,7 @@ mkdir -p /usr/local/lib
 mkdir -p "$TEMP/previous.units"
 [[ ! -f "$CONFIG" ]] || cp -a "$CONFIG" "$TEMP/previous.config"
 shopt -s nullglob
-owned_units=(/etc/systemd/system/poolbridge-link-*.service /etc/systemd/system/poolbridge-hedioum-*.service /etc/systemd/system/poolbridge-backpack-*.service /etc/systemd/system/poolbridge-hysteria*.service /etc/systemd/system/poolbridge-ssh.service)
+owned_units=(/etc/systemd/system/poolbridge-link-*.service /etc/systemd/system/poolbridge-hedioum-*.service /etc/systemd/system/poolbridge-backpack-*.service /etc/systemd/system/poolbridge-rathole-*.service /etc/systemd/system/poolbridge-frp-*.service /etc/systemd/system/poolbridge-hysteria*.service /etc/systemd/system/poolbridge-ssh*.service)
 for unit_path in "${owned_units[@]}"; do
     [[ -f "$unit_path" ]] || continue
     cp -a "$unit_path" "$TEMP/previous.units/"
@@ -123,7 +125,7 @@ rollback() {
     echo 'Installation failed; restoring previous version.' >&2
     systemctl stop poolbridge.service || true
     systemctl stop poolbridge-panel.service || true
-    for unit_path in /etc/systemd/system/poolbridge-link-*.service /etc/systemd/system/poolbridge-hedioum-*.service /etc/systemd/system/poolbridge-backpack-*.service /etc/systemd/system/poolbridge-hysteria*.service /etc/systemd/system/poolbridge-ssh.service; do
+    for unit_path in /etc/systemd/system/poolbridge-link-*.service /etc/systemd/system/poolbridge-hedioum-*.service /etc/systemd/system/poolbridge-backpack-*.service /etc/systemd/system/poolbridge-rathole-*.service /etc/systemd/system/poolbridge-frp-*.service /etc/systemd/system/poolbridge-hysteria*.service /etc/systemd/system/poolbridge-ssh*.service; do
         [[ -f "$unit_path" ]] || continue
         systemctl disable --now "$(basename "$unit_path")" || true
         rm -f -- "$unit_path"
@@ -162,7 +164,8 @@ if ((WAS_ACTIVE)); then systemctl stop poolbridge.service; fi
 mkdir -p "$ROOT"
 cp -a "$TEMP/stage/." "$ROOT/"
 install -m 0644 "$TEMP/service" "$SERVICE"
-install -m 0644 "$SOURCE/scripts/poolbridge.slice" /etc/systemd/system/poolbridge.slice
+python3 -c 'import sys; sys.path.insert(0, "/usr/local/lib/poolbridge"); import resource_budget; print(resource_budget.slice_text(), end="")' > /etc/systemd/system/poolbridge.slice
+chmod 0644 /etc/systemd/system/poolbridge.slice
 install -m 0755 "$TEMP/launcher" /usr/local/bin/poolbridge
 systemctl daemon-reload
 if [[ -f "$CONFIG" ]]; then

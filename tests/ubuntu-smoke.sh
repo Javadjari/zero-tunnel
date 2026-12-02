@@ -19,6 +19,8 @@ systemctl start poolbridge
 sleep 2
 systemctl is-active --quiet poolbridge
 python3 tests/ssh-smoke.py
+python3 tests/credentials-smoke.py
+python3 tests/reverse-smoke.py
 python3 tests/backpack-smoke.py
 python3 tests/upgrade-smoke.py
 python3 tests/hedioum-smoke.py
@@ -80,9 +82,13 @@ import sys
 from unittest.mock import patch
 sys.path.insert(0, '/usr/local/lib/poolbridge')
 import backpack_transport as bp
+import reverse_transport as rt
 with patch.object(bp.urllib.request, 'urlopen', side_effect=AssertionError('Offline reinstall must use the pinned cache')):
     bp.install()
+    for kind in rt.ENGINES:
+        rt.install(kind)
 print('BackPack pinned cache reused after uninstall/reinstall without a network download.')
+print('Rathole and FRP pinned archives reused after uninstall/reinstall without a network download.')
 PY
 poolbridge uninstall --purge
 [[ ! -e /etc/poolbridge ]]

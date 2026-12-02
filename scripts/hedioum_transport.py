@@ -208,8 +208,17 @@ def server_config(config, exit_, port):
 
 
 def server(config):
-    ports = config.get('hedioum_ports', {})
-    desired = {exit_key(e['id']): e for e in config.get('exits', []) if e['id'] in ports}
+    import credentials
+    if config.get('_credential_id'):
+        import manager as m
+        whole = m.load()
+        credentials.save_ports(whole, config)
+        config = whole
+    desired = {}
+    for profile in credentials.profiles(config):
+        for e in profile.get('exits', []):
+            if e['id'] in profile.get('hedioum_ports', {}):
+                desired[exit_key(e['id'])+credentials.suffix(profile)] = (profile, e)
     if desired:
         install()
     # Snapshot configuration and units for rollback, including removed exits.
@@ -222,11 +231,11 @@ def server(config):
         snapshots[key] = ([(p, p.read_bytes() if p.exists() else None) for p in paths],
                           subprocess.run(['systemctl', 'is-active', '--quiet', unit]).returncode == 0)
     try:
-        for key, exit_ in desired.items():
-            port = int(ports[exit_['id']])
+        for key, (profile, exit_) in desired.items():
+            port = int(profile['hedioum_ports'][exit_['id']])
             if not 1024 <= port <= 65535:
                 raise ValueError('Invalid Hedioum port')
-            service(PREFIX+'server-'+key+'.service', root('server', key), server_config(config, exit_, port))
+            service(PREFIX+'server-'+key+'.service', root('server', key), server_config(profile, exit_, port))
             # Upstream may stay alive after a listener error. Verify ownership
             # rather than treating systemd's active state as a successful bind.
             verify_listener(PREFIX+'server-'+key+'.service', port)

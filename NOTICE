@@ -10,3 +10,17 @@ Distributed under SIL Open Font License 1.1; included at scripts/web/fonts/OFL.t
 Hedioum memory-tuned build is a separate GPL-3.0 component.
 Full corresponding source: https://github.com/Javadjari/poolbridge/releases/tag/hedioum-v0.11.1-pb1
 Upstream: https://github.com/hedioum/Hedioum-Pool-Tunnel
+
+
+CLI-only Persian rendering (unmodified pure-Python sources in scripts/vendor):
+- arabic-reshaper 3.0.0, MIT, https://github.com/mpcabd/python-arabic-reshaper
+  wheel SHA256 3f71d5034bb694204a239a6f1ebcf323ac3c5b059de02259235e2016a1a5e2dc
+- python-bidi 0.4.2, LGPL-3.0-or-later, https://github.com/MeirKriheli/python-bidi
+  wheel SHA256 50eef6f6a0bbdd685f9e8c207f3c9050f5b578d0a46e37c76a9c4baea2cc2e13
+- six 1.16.0, MIT, https://github.com/benjaminp/six
+  wheel SHA256 8abb2f1d86890a2dfb989f9a77cfcfd3e47c2a354b01111771326f8aa26e0254
+Licenses, LGPL/GPL texts and editable library source are distributed alongside
+these modules. They are imported only for visual CLI rendering; no compiled
+extension or new runtime service is added. Users may replace the library files.
+
+Optional native engines: Rathole v0.5.0 (rathole-org/rathole) and FRP v0.72.0 (fatedier/frp), Apache-2.0. Unmodified upstream release archives are checksum pinned and downloaded only when selected. Source and licenses: https://github.com/rathole-org/rathole/tree/v0.5.0 and https://github.com/fatedier/frp/tree/v0.72.0 .

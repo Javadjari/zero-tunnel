@@ -126,6 +126,9 @@ func foreignHandler(c Config) http.Handler {
 		for _, token := range c.LegacyTokens {
 			valid |= subtle.ConstantTimeCompare([]byte(supplied), []byte(token))
 		}
+		for _, key := range c.APIKeys {
+			valid |= subtle.ConstantTimeCompare([]byte(supplied), []byte(key.Token))
+		}
 		if valid != 1 {
 			http.Error(w, "unauthorized", 401)
 			return

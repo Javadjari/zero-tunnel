@@ -23,7 +23,7 @@ import subprocess
 import sys
 import threading
 import time
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, parse_qs
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import manager as m
@@ -244,7 +244,7 @@ def settings_action(data):
 
 def start_job(action, data):
     allowed = {'setup', 'add_remote', 'add_path', 'create_key', 'rename_key', 'revoke_key', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
-               'save_exits', 'hedioum_ports', 'key_info', 'check_remote', 'backpack_info', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings', 'panel_ssl'}
+               'save_exits', 'hedioum_ports', 'key_info', 'check_remote', 'backpack_info', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings', 'panel_ssl', 'inspect_server', 'quick_add', 'edit_mapping'}
     if action not in allowed:
         raise ValueError('Unknown action')
     with LOCK:
@@ -405,6 +405,8 @@ class Handler(BaseHTTPRequestHandler):
             if route is None:
                 return self.reply(404, {'error': 'Not found'})
             assets = {'': ('index.html', 'text/html; charset=utf-8'), 'app.js': ('app.js', 'text/javascript; charset=utf-8'),
+                      'console-ui.js': ('console-ui.js', 'text/javascript; charset=utf-8'),
+                      'role-console.css': ('role-console.css', 'text/css; charset=utf-8'),
                       'style.css': ('style.css', 'text/css; charset=utf-8'),
                       'fonts/Vazir-Variable.woff2': ('fonts/Vazir-Variable.woff2', 'font/woff2')}
             if route in assets:
@@ -433,6 +435,19 @@ class Handler(BaseHTTPRequestHandler):
                     'protocols': ops.CATALOG, 'csrf': session['csrf'], 'username': self.server.settings['username'],
                     'panel': {**{key: self.server.settings[key] for key in ('port', 'path')}, 'tls': __import__('panel_tls').status()}, 'version': (m.SOURCE/'VERSION').read_text().strip(),
                     'hostname': socket.gethostname(), 'audit': audit_items, 'jobs': jobs, 'time': time.time()})
+            if route == 'api/history':
+                try:
+                    seconds = int(parse_qs(urlsplit(self.path).query).get('seconds', ['900'])[0])
+                    if seconds not in (900, 3600, 21600, 86400):
+                        raise ValueError('Invalid monitoring window')
+                except (ValueError, TypeError):
+                    return self.reply(400, {'error': 'Choose a supported monitoring window'})
+                if demo:
+                    rows = demo_state(self.server.demo_role)['metrics']['history']
+                    rows = [dict(row, time=time.time()-seconds+(index/(len(rows)-1))*seconds) for index, row in enumerate(rows)]
+                else:
+                    rows = self.server.monitor.history_window(seconds)
+                return self.reply(200, {'history': rows, 'window': seconds, 'time': time.time()})
             if route.startswith('api/jobs/'):
                 with LOCK:
                     job = JOBS.get(route.rsplit('/', 1)[1])
@@ -536,7 +551,10 @@ def demo_state(role="iran"):
     now = time.time()
     history = [{'time': now-(59-i)*5, 'cpu': 18+math.sin(i/7)*5, 'memory_used': 1.2e9, 'memory_total': 4e9,
                 'rx_bps': (55+math.sin(i/5)*18)*1e6, 'tx_bps': (35+math.cos(i/7)*12)*1e6,
-                'uptime': 126430, 'load': 0.6, 'disk_used': 12e9, 'disk_total': 80e9} for i in range(60)]
+                'uptime': 126430, 'load': 0.6, 'loads': [0.6, 0.5, 0.4], 'cpu_count': 2,
+                'memory_available': 2.8e9, 'swap_total': 0, 'swap_used': 0, 'memory_pressure': 0.12, 'io_pressure': 0.03,
+                'managed_memory': (170+math.sin(i/9)*12)*1e6, 'managed_limit': 442e6,
+                'network_errors': 0, 'network_drops': 2, 'disk_used': 12e9, 'disk_total': 80e9} for i in range(60)]
     remotes = [{'id': char*12, 'name': 'سرور اروپا', 'endpoint': '192.0.2.10:9444', 'transport': kind,
                 'reverse': {'callback': '192.0.2.1:'+str(50330+i)}}
                for i, (char, kind) in enumerate(zip('abc', ('ssh', 'rathole', 'frp')))]
@@ -548,17 +566,24 @@ def demo_state(role="iran"):
                     'active_connections': 15, 'exits': [{'id': 'one', 'name': 'خروجی اصلی', 'ip': '192.0.2.20'}]}
                     for i,r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
-        'version': '0.8.1', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/', 'tls': {'kind': 'self-signed', 'renewal': None}},
+        'version': '0.9.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/', 'tls': {'kind': 'self-signed', 'renewal': None}},
         'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
     if role == 'foreign':
-        result['config'] = {'role': 'foreign', 'ssh_port': 9444, 'exits': [], 'api_keys': [
+        result['config'] = {'role': 'foreign', 'ssh_port': 9444, 'exits': [
+            {'id': 'exit-'+str(i), 'name': 'خروجی '+str(i+1), 'ip': '192.0.2.'+str(20+i)} for i in range(3)], 'api_keys': [
             {'id': 'c'*12, 'name': 'ایران · اصلی', 'ssh_port': 48291, 'created': int(now)-86400, 'last_four': 'Ab12'},
             {'id': 'd'*12, 'name': 'ایران · پشتیبان', 'ssh_port': 53291, 'created': int(now)-3600, 'last_four': 'Cd34'}]}
         result['hostname'] = 'foreign-egress-01'
-        result['metrics']['remotes'] = {}
+        result['metrics']['remotes'] = {'local': {'online': True, 'latency_ms': 1.4, 'checked_at': now,
+            'active_connections': 15, 'total_connections': 932, 'bytes_upload': 2.5e9, 'bytes_download': 8.6e9}}
     else:
         for index, value in enumerate(result['metrics']['remotes'].values()):
             value['ping'] = {'method': 'ICMP', 'rtt_ms': 42.357+index*11, 'loss_percent': 0, 'checked_at': now, 'samples': 3}
+            value['exits'] = [{'id': 'one', 'name': 'خروجی اصلی', 'ip': '192.0.2.20'}, {'id': 'two', 'name': 'خروجی دوم', 'ip': '192.0.2.21'}]
+    result['addresses'] = [{'ip': '192.0.2.1' if role != 'foreign' else '192.0.2.20', 'interface': 'eth0'}]
+    result['metrics']['latest'] = history[-1]
+    result['metrics']['checks'] = {key: [{'time': now-(29-i)*30, 'online': i != 8, 'latency_ms': 68+i/2}
+        for i in range(30)] for key in result['metrics']['remotes']}
     return result
 
 

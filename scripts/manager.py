@@ -333,6 +333,8 @@ def add_mapping(config, remote=None, info=None):
     print(f"Available exits: {len(info['exits'])}; active foreign connections: {info['active_connections']}")
     exit_ = choose(info['exits'], 'Select exit IP / انتخاب خروجی')
     local_port = port('Local SOCKS5 port on Iran', 10801 + len(config['mappings']))
+    import operations as ops
+    local_port = ops.socks_port(config, local_port)
     listen = f'127.0.0.1:{local_port}'
     if any(m['listen'] == listen for m in config['mappings']):
         raise ValueError('This local port already has a mapping')

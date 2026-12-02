@@ -2,6 +2,9 @@
 from pathlib import Path
 import sys
 import tempfile
+import sqlite3
+import json
+import time
 import unittest
 from unittest.mock import patch
 
@@ -12,6 +15,27 @@ import hedioum_transport as hd
 
 
 class LightweightMonitoring(unittest.TestCase):
+    def test_history_is_time_filtered_downsampled_and_bounded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sampler=monitor.Monitor(Path(folder));now=time.time()
+            with sqlite3.connect(str(Path(folder)/'metrics.sqlite3')) as db:
+                db.executemany('INSERT INTO samples VALUES (?, ?)',[(now-i*10,json.dumps({'time':now-i*10,'cpu':i%100})) for i in range(9000)])
+            db.close()
+            points=sampler.history_window(86400)
+            self.assertLessEqual(len(points),361)
+            self.assertTrue(all(p['time']>=now-86400 for p in points))
+            self.assertEqual(points,sorted(points,key=lambda p:p['time']))
+            with self.assertRaises(ValueError): sampler.history_window(999999999)
+            sampler.pool.shutdown()
+
+    def test_latest_sample_is_available_without_full_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            sampler=monitor.Monitor(Path(folder));sampler.history.append({'time':time.time(),'cpu':12})
+            with patch('resource_budget.snapshot',return_value={'current':1,'limit':500000000}):
+                result=sampler.snapshot(history=False)
+            self.assertEqual(result['history'],[])
+            self.assertEqual(result['latest']['cpu'],12)
+            sampler.pool.shutdown()
     def test_periodic_probe_uses_lightweight_inventory(self):
         with tempfile.TemporaryDirectory() as folder:
             sampler = monitor.Monitor(Path(folder))

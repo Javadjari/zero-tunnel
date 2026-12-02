@@ -84,6 +84,110 @@ def secret_info(config):
             'hedioum_ports': config.get('hedioum_ports', {})}
 
 
+def socks_port(config, value, ignore=None, reserved=()):
+    port = number(value)
+    used = {int(item['listen'].rsplit(':', 1)[1]) for item in config.get('mappings', []) if item['listen'] != ignore}
+    if port in used or port in reserved:
+        raise ValueError(f'SOCKS port {port} is already assigned; choose another port')
+    if ignore is None or port != int(ignore.rsplit(':', 1)[1]):
+        free_port(preferred=port)
+    return port
+
+
+def inspect_server(config, data):
+    import manager as m
+    if config['role'] != 'iran':
+        raise ValueError('Quick setup is available on Iran only')
+    address, token = server_credentials(config, data)
+    remote = m.ssh_transport.connect(address, token, secrets.token_hex(6), 'ssh')
+    try:
+        info = m.inventory(remote)
+        return {'exits': info['exits'], 'message': 'Server authenticated; choose protocols and SOCKS ports'}
+    finally:
+        m.ssh_transport.remove(remote['id'])
+
+
+def server_credentials(config, data):
+    if data.get('id'):
+        remote = next((r for r in config['remotes'] if r['id'] == data['id']), None)
+        if not remote or not remote.get('endpoint'):
+            raise ValueError('Select a current SSH-managed foreign server')
+        return remote['endpoint'], remote['token']
+    return data['address'], data['token']
+
+
+def quick_add(config, data):
+    """Prepare every carrier, then commit once. Never expose a partly saved batch."""
+    import manager as m
+    if config['role'] != 'iran':
+        raise ValueError('Quick setup is available on Iran only')
+    paths = data.get('paths')
+    if not isinstance(paths, list) or not 1 <= len(paths) <= 5 or len(config['remotes'])+len(paths) > 64:
+        raise ValueError('Choose between one and five protocol paths')
+    name = label(data['name'])
+    address, token = server_credentials(config, data)
+    planned, ports, protocols, callbacks = [], set(), set(), set()
+    for item in paths:
+        protocol = item['protocol']
+        if protocol not in {p['id'] for p in CATALOG} or protocol in protocols:
+            raise ValueError('Choose each supported protocol at most once')
+        protocols.add(protocol)
+        port = socks_port(config, item['port'], reserved=ports)
+        ports.add(port)
+        path = {'protocol': protocol, 'port': port, 'exit_id': str(item['exit_id']),
+                'name': label(item.get('name') or name[:77-len(protocol)]+' / '+protocol)}
+        if protocol in ('rathole', 'frp', 'backpack'):
+            import backpack_transport as bp
+            callback = bp.callback(item.get('callback', ''), config.get('allow_private', False))
+            _, callback_port = m.ssh_transport.endpoint(callback)
+            if callback_port in callbacks:
+                raise ValueError('Each reverse protocol needs a different TCP callback port')
+            free_port(preferred=callback_port)
+            callbacks.add(callback_port)
+            path['callback'] = callback
+            if protocol == 'backpack':
+                path['mode'] = bp.mode(item.get('mode', 'tcpmux'))
+        planned.append(path)
+    if ports & callbacks:
+        raise ValueError('A SOCKS port cannot also be a reverse callback port')
+    candidate, created, rows = copy.deepcopy(config), [], []
+    try:
+        for path in planned:
+            progress('connect')
+            protocol = path['protocol']
+            options = {'callback': path['callback']} if 'callback' in path else None
+            remote = m.ssh_transport.connect(address, token, secrets.token_hex(6), protocol,
+                        backpack={**options, 'mode': path['mode']} if protocol == 'backpack' else None,
+                        reverse=options if protocol in ('rathole', 'frp') else None)
+            created.append(remote['id'])
+            progress('verify')
+            info = m.inventory(remote)
+            exit_ = next((e for e in info['exits'] if e['id'] == path['exit_id']), None)
+            if not exit_:
+                raise ValueError('Selected foreign exit is no longer available; refresh server information')
+            if protocol == 'hedioum' and exit_['id'] not in remote.get('socks_exits', {}):
+                raise ValueError('Hedioum exit is unavailable; synchronize the foreign server first')
+            remote['name'] = path['name']
+            candidate['remotes'].append(remote)
+            listen = '127.0.0.1:'+str(path['port'])
+            candidate['mappings'].append({'name': path['name'], 'listen': listen, 'remote_id': remote['id'], 'exit_id': exit_['id']})
+            rows.append({'name': path['name'], 'protocol': protocol, 'listen': listen, 'exit_ip': exit_['ip'],
+                         'exit_name': exit_['name'], 'remote_id': remote['id']})
+        progress('save')
+        m.save(candidate)
+    except BaseException:
+        failed_cleanup = False
+        for identifier in reversed(created):
+            try:
+                m.ssh_transport.remove(identifier)
+            except Exception:
+                failed_cleanup = True
+        if failed_cleanup:
+            raise RuntimeError('Quick setup failed; previous configuration retained, but some new carrier cleanup failed. Inspect managed service logs.') from None
+        raise
+    return {'message': 'All selected protocol paths and SOCKS ports are ready', 'paths': rows}
+
+
 def enroll(config, address, token, name, protocol='ssh', backpack=None, reverse=None):
     import manager as m
     if config['role'] != 'iran' or len(config['remotes']) >= 64:
@@ -143,6 +247,14 @@ def execute(action, data):
             return {'message': 'Server role configured'}
         if not config:
             raise ValueError('Configure the server role first')
+        iran_actions = {'add_remote', 'add_path', 'inspect_server', 'quick_add', 'change_protocol', 'rename_remote',
+                        'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping', 'edit_mapping', 'check_remote', 'backpack_info'}
+        if action in iran_actions and config['role'] != 'iran':
+            raise ValueError('This action is available on the Iran gateway only')
+        if action == 'inspect_server':
+            return inspect_server(config, data)
+        if action == 'quick_add':
+            return quick_add(config, data)
         if action in ('create_key', 'rename_key', 'revoke_key'):
             import credentials
             if config['role'] != 'foreign':
@@ -281,21 +393,24 @@ def execute(action, data):
             if action == 'remove_remote' and remote.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp'):
                 m.ssh_transport.remove(remote['id'])
         elif action == 'add_mapping':
+            local_port = socks_port(config, data['port'])
             remote = next(r for r in config['remotes'] if r['id'] == data['remote_id'])
             exits = m.inventory(remote)['exits']
             if not any(e['id'] == data['exit_id'] for e in exits):
                 raise ValueError('Exit no longer exists on foreign server')
             if remote.get('transport') == 'hedioum' and data['exit_id'] not in remote.get('socks_exits', {}):
                 raise ValueError('Reselect Hedioum for this foreign server to synchronize the new exit first')
-            config['mappings'].append({'name': label(data['name']), 'listen': f"127.0.0.1:{number(data['port'])}",
+            config['mappings'].append({'name': label(data['name']), 'listen': f"127.0.0.1:{local_port}",
                                        'remote_id': remote['id'], 'exit_id': data['exit_id']})
             m.save(config)
-        elif action in ('remove_mapping', 'rename_mapping'):
+        elif action in ('remove_mapping', 'rename_mapping', 'edit_mapping'):
             mapping = next(item for item in config['mappings'] if item['listen'] == data['listen'])
             if action == 'remove_mapping':
                 config['mappings'].remove(mapping)
             else:
                 mapping['name'] = label(data['name'])
+                if action == 'edit_mapping':
+                    mapping['listen'] = '127.0.0.1:'+str(socks_port(config, data['port'], ignore=data['listen']))
             m.save(config)
         elif action == 'save_exits':
             if config['role'] != 'foreign':

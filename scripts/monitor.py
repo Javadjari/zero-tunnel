@@ -24,6 +24,7 @@ class Monitor:
         self.pending = {}
         self.ping_cache = {}
         self.ping_lock = threading.Lock()
+        self.checks = {}
         try:
             with closing(sqlite3.connect(str(directory / 'metrics.sqlite3'))) as database, database:
                 database.execute('CREATE TABLE IF NOT EXISTS samples (time REAL PRIMARY KEY, payload TEXT NOT NULL)')
@@ -39,25 +40,56 @@ class Monitor:
         import resource_budget
         budget = resource_budget.snapshot()
         with self.lock:
-            return {'budget': budget, 'history': list(self.history) if history else [], 'remotes': dict(self.remotes)}
+            return {'budget': budget, 'latest': dict(self.history[-1]) if self.history else None,
+                    'history': list(self.history) if history else [], 'remotes': dict(self.remotes),
+                    'checks': {key: list(value) for key, value in self.checks.items()}}
+
+    def history_window(self, seconds):
+        if seconds not in (900, 3600, 21600, 86400):
+            raise ValueError('Choose a supported monitoring window')
+        start, bucket = time.time()-seconds, max(10, seconds//360)
+        try:
+            with closing(sqlite3.connect(str(self.directory / 'metrics.sqlite3'), timeout=2)) as database:
+                rows = database.execute('SELECT payload FROM samples WHERE time IN '
+                    '(SELECT MAX(time) FROM samples WHERE time >= ? GROUP BY CAST(time / ? AS INTEGER)) '
+                    'ORDER BY time LIMIT 361', (start, bucket)).fetchall()
+            return [json.loads(row[0]) for row in rows]
+        except (OSError, sqlite3.Error, ValueError):
+            with self.lock:
+                return [dict(row) for row in self.history if row['time'] >= start]
 
     def sample(self):
         now = time.time()
         cpu = [int(v) for v in Path('/proc/stat').read_text().splitlines()[0].split()[1:9]]
         memory = {line.split(':')[0]: int(line.split()[1])*1024 for line in Path('/proc/meminfo').read_text().splitlines() if len(line.split()) >= 2}
-        rx = tx = 0
+        rx = tx = errors = drops = 0
+        interfaces = []
         for line in Path('/proc/net/dev').read_text().splitlines()[2:]:
             name, fields = line.split(':')
             if name.strip() == 'lo':
                 continue
             values = fields.split()
             rx += int(values[0]); tx += int(values[8])
+            errors += int(values[2])+int(values[10]); drops += int(values[3])+int(values[11])
+            interfaces.append({'name': name.strip(), 'rx_bytes': int(values[0]), 'tx_bytes': int(values[8])})
         busy, total = sum(cpu) - cpu[3] - cpu[4], sum(cpu)
         result = {'time': now, 'cpu': None, 'rx_bps': 0, 'tx_bps': 0,
                   'memory_used': memory['MemTotal']-memory.get('MemAvailable', memory.get('MemFree', 0)),
                   'memory_total': memory['MemTotal'], 'uptime': float(Path('/proc/uptime').read_text().split()[0]),
                   'load': os.getloadavg()[0], 'disk_used': shutil.disk_usage('/').used,
                   'disk_total': shutil.disk_usage('/').total, 'rx_bytes': rx, 'tx_bytes': tx}
+        import resource_budget
+        budget = resource_budget.snapshot()
+        result.update(memory_available=memory.get('MemAvailable', memory.get('MemFree', 0)),
+                      swap_total=memory.get('SwapTotal', 0), swap_used=memory.get('SwapTotal', 0)-memory.get('SwapFree', 0),
+                      cpu_count=os.cpu_count(), loads=list(os.getloadavg()), network_errors=errors, network_drops=drops,
+                      interfaces=interfaces, managed_memory=budget['current'], managed_limit=budget['limit'])
+        for kind in ('cpu', 'memory', 'io'):
+            try:
+                line = next(line for line in Path('/proc/pressure/'+kind).read_text().splitlines() if line.startswith('some '))
+                result[kind+'_pressure'] = float(dict(item.split('=') for item in line.split()[1:])['avg10'])
+            except (OSError, ValueError, KeyError, StopIteration):
+                result[kind+'_pressure'] = None
         if self.previous:
             old_time, old_busy, old_total, old_rx, old_tx = self.previous
             elapsed = max(0.001, now-old_time)
@@ -115,12 +147,16 @@ class Monitor:
                             self.pending.pop(identifier).cancel()
                     with self.lock:
                         self.remotes = {key: value for key, value in self.remotes.items() if key in valid}
+                        self.checks = {key: value for key, value in self.checks.items() if key in valid}
                     for remote in remotes:
                         identifier = remote['id']
                         future = self.pending.get(identifier)
                         if future and future.done():
                             with self.lock:
                                 self.remotes[identifier] = future.result()
+                                check = self.remotes[identifier]
+                                self.checks.setdefault(identifier, deque(maxlen=60)).append({
+                                    'time': check['checked_at'], 'online': check['online'], 'latency_ms': check.get('latency_ms')})
                             del self.pending[identifier]
                         checked = self.remotes.get(identifier, {}).get('checked_at', 0)
                         if identifier not in self.pending and time.time()-checked > 30:

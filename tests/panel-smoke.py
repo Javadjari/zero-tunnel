@@ -33,6 +33,7 @@ def request(path, body=None, cookie='', csrf=''):
 
 
 assert request('api/state')[0] == 401
+assert request('api/history?seconds=3600')[0] == 401
 status, headers, body = request('api/login', {'username': 'ciadmin', 'password': password})
 assert status == 200, body
 cookie, csrf = headers['Set-Cookie'].split(';')[0], json.loads(body)['csrf']
@@ -45,6 +46,10 @@ assert panel.m.load()['token'].encode() not in body
 assert settings['password_hash'].encode() not in body
 assert 'frame-ancestors' in headers['Content-Security-Policy']
 assert request('app.js')[0] == 200
+assert request('console-ui.js')[0] == 200
+assert request('role-console.css')[0] == 200
+assert request('api/history?seconds=3600', cookie=cookie)[0] == 200
+assert request('api/history?seconds=999999', cookie=cookie)[0] == 400
 status, _, body = request('api/action', {'action': 'key_info', 'data': {}}, cookie, csrf)
 assert status == 202, body
 job = json.loads(body)['id']

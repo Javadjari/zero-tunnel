@@ -41,24 +41,34 @@ def prop(unit, key):
 
 try:
     with iran_role(m):
-        ops.execute('add_remote', {'name': 'One foreign', 'address': '127.0.0.1:'+str(foreign['ssh_port']),
-                    'token': foreign['token'], 'protocol': 'ssh'})
-        first = m.load()['remotes'][0]
-        for kind in ('rathole', 'frp', 'backpack'):
-            data = {'id': first['id'], 'protocol': kind, 'name': 'One foreign'}
-            callback = '127.0.0.1:'+str(ops.free_port())
-            data['backpack' if kind == 'backpack' else 'reverse'] = {'callback': callback}
-            if kind == 'backpack': data['backpack']['mode'] = 'tcpmux'
-            ops.execute('add_path', data)
-        config = m.load()
-        assert len(config['remotes']) == 4
+        address = '127.0.0.1:'+str(foreign['ssh_port'])
+        before_inspection = m.CONFIG.read_bytes()
+        found = ops.execute('inspect_server', {'address':address, 'token':foreign['token']})
+        assert {e['id'] for e in found['exits']} == {'native-a','native-b'}
+        assert m.CONFIG.read_bytes() == before_inspection
+        paths, reserved = [], set()
+        def unused():
+            value = ops.free_port()
+            while value in reserved: value = ops.free_port()
+            reserved.add(value)
+            return value
+        for i, kind in enumerate(('ssh','rathole','frp','backpack')):
+            path = {'protocol':kind,'port':unused(),'exit_id':foreign['exits'][i%2]['id']}
+            if kind != 'ssh': path['callback'] = '127.0.0.1:'+str(unused())
+            if kind == 'backpack': path['mode'] = 'tcpmux'
+            paths.append(path)
+        result = ops.execute('quick_add', {'name':'One foreign','address':address,'token':foreign['token'],'paths':paths})
+        config = m.load();first = config['remotes'][0]
+        assert len(config['remotes']) == len(config['mappings']) == len(result['paths']) == 4
         assert len({r['endpoint'] for r in config['remotes']}) == 1
-        ports = []
-        for i, remote in enumerate(config['remotes']):
-            port = ops.free_port();ports.append(port)
-            config['mappings'].append({'listen': '127.0.0.1:'+str(port), 'name': remote['transport'],
-                                       'remote_id': remote['id'], 'exit_id': foreign['exits'][i%2]['id']})
-        m.save(config)
+        ports = [int(row['listen'].rsplit(':',1)[1]) for row in result['paths']]
+        assert [row['exit_ip'] for row in result['paths']] == ['11.79.0.2','11.79.0.3','11.79.0.2','11.79.0.3']
+        before_duplicate = m.CONFIG.read_bytes()
+        try:
+            ops.execute('add_mapping', {'remote_id':first['id'],'exit_id':'native-a','name':'duplicate','port':ports[0]})
+            raise AssertionError('Expected duplicate SOCKS port rejection')
+        except ValueError as error: assert 'SOCKS port' in str(error)
+        assert m.CONFIG.read_bytes() == before_duplicate
         # Fail an extra path before commit: the four live paths and mappings survive.
         before = m.CONFIG.read_bytes()
         try:
@@ -96,6 +106,12 @@ try:
         result = ops.execute('repair', {})
         assert not result.get('degraded'), result
         for i, port in enumerate(ports): transfer(port, foreign['exits'][i%2]['ip'])
+        # Edit a SOCKS port without changing its carrier or selected exit.
+        edited = ops.free_port()
+        ops.execute('edit_mapping', {'listen':'127.0.0.1:'+str(ports[0]),'name':'Edited port','port':edited})
+        ports[0] = edited
+        transfer(ports[0], foreign['exits'][0]['ip'])
+        print('Quick setup: authenticated inspection, four atomic paths, duplicate SOCKS rejection and port editing passed.', flush=True)
         # Remove one path, leaving the other protocols' identical egress operational.
         removed = config['remotes'][1]
         ops.execute('remove_remote', {'id': removed['id']})

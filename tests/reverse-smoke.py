@@ -17,10 +17,12 @@ from data_path import transfer
 original = json.loads(m.CONFIG.read_text())
 foreign_path = m.CONFIG
 foreign = m.load()
-for ip in ('11.78.0.1', '11.78.0.2', '11.78.0.3'):
-    result = subprocess.run(['ip', 'address', 'add', ip+'/32', 'dev', 'lo'], capture_output=True)
-    if result.returncode and b'File exists' not in result.stderr: result.check_returncode()
-foreign['exits'] = [{'id': 'native-a', 'name': 'A', 'ip': '11.78.0.2'}, {'id': 'native-b', 'name': 'B', 'ip': '11.78.0.3'}]
+assigned = {address['local'] for interface in json.loads(subprocess.check_output(['ip', '-j', 'address', 'show', 'dev', 'lo']))
+            for address in interface.get('addr_info', [])}
+for ip in ('11.79.0.1', '11.79.0.2', '11.79.0.3'):
+    if ip not in assigned:
+        subprocess.run(['ip', 'address', 'add', ip+'/32', 'dev', 'lo'], check=True)
+foreign['exits'] = [{'id': 'native-a', 'name': 'A', 'ip': '11.79.0.2'}, {'id': 'native-b', 'name': 'B', 'ip': '11.79.0.3'}]
 m.save(foreign)
 subprocess.run(['systemctl', 'set-property', '--runtime', 'poolbridge.slice',
                 'MemoryMax='+str(resource_budget.limit()), 'MemoryHigh='+str(int(resource_budget.limit()*0.8))], check=True)

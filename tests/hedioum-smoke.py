@@ -130,7 +130,7 @@ def memory_soak(remote):
             print('245s Hedioum soak: eight concurrent consumers; sampled client peak bytes:', peak, flush=True)
         finally:
             stopped.set();sampler.pool.shutdown()
-            subprocess.run(['systemctl', 'set-property', '--runtime', 'poolbridge.slice', 'MemoryMax=45%'], check=True)
+            subprocess.run(['systemctl', 'set-property', '--runtime', 'poolbridge.slice', 'MemoryMax='+str(__import__('resource_budget').limit())], check=True)
 
 
 try:

@@ -85,7 +85,8 @@ def install(kind):
                         shutil.copyfileobj(source, target, 262144)
         for name in names:
             path = Path(temp)/name
-            if path.read_bytes()[:4] != b'\x7fELF': raise ValueError('Invalid Linux executable')
+            with path.open('rb') as stream:
+                if stream.read(4) != b'\x7fELF': raise ValueError('Invalid Linux executable')
             if (ROOT/name).exists() and file_hash(ROOT/name) == file_hash(path): continue
             path.chmod(0o755)
             os.replace(path, ROOT/name)

@@ -121,7 +121,7 @@ try:
                 assert peaks[i] < 128*1024*1024, peaks
             print('245s BackPack TCPMux soak: eight real SOCKS/TLS streams, server/client sampled peak bytes:', peaks, flush=True)
         finally:
-            subprocess.run(['systemctl', 'set-property', '--runtime', 'poolbridge.slice', 'MemoryMax=45%'], check=True)
+            subprocess.run(['systemctl', 'set-property', '--runtime', 'poolbridge.slice', 'MemoryMax='+str(__import__('resource_budget').limit())], check=True)
         # Switch the live pair's carrier on the same Iran port, from Iran only.
         ops.execute('change_protocol', {'id': remote['id'], 'protocol': 'backpack', 'backpack': {'callback': callback, 'mode': 'tcp'}})
         assert m.load()['remotes'][0]['id'] == remote['id']

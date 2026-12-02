@@ -15,7 +15,7 @@ def exact(conn, count):
 
 def transfer(port, exit_ip, size=1024*1024):
     with socket.socket() as listener:
-        listener.bind(('11.78.0.1', 0));listener.listen();listener.settimeout(20)
+        listener.bind(('11.79.0.1', 0));listener.listen();listener.settimeout(20)
         seen, errors = [], []
         def echo():
             try:
@@ -24,6 +24,7 @@ def transfer(port, exit_ip, size=1024*1024):
                 with conn:
                     conn.settimeout(25)
                     assert exact(conn, 1) == b'x'
+                    assert exact(conn, size) == b'u'*size
                     conn.sendall(b'b'*size)
             except BaseException as error:
                 errors.append(error)
@@ -31,9 +32,11 @@ def transfer(port, exit_ip, size=1024*1024):
         try:
             with socket.create_connection(('127.0.0.1', port), timeout=15) as conn:
                 conn.settimeout(30);conn.sendall(b'\x05\x01\x00');assert exact(conn, 2) == b'\x05\x00'
-                conn.sendall(b'\x05\x01\x00\x01'+socket.inet_aton('11.78.0.1')+struct.pack('!H', listener.getsockname()[1]))
+                conn.sendall(b'\x05\x01\x00\x01'+socket.inet_aton('11.79.0.1')+struct.pack('!H', listener.getsockname()[1]))
                 assert exact(conn, 10)[1] == 0
-                conn.sendall(b'x');time.sleep(0.25)
+                conn.sendall(b'x')
+                conn.sendall(b'u'*size)
+                time.sleep(0.25)
                 remaining = size
                 while remaining:
                     part = conn.recv(min(65536, remaining))
@@ -43,4 +46,3 @@ def transfer(port, exit_ip, size=1024*1024):
             worker.join(timeout=5)
         assert not errors, errors
         assert seen == [exit_ip], seen
-

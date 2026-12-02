@@ -142,7 +142,7 @@ with tempfile.TemporaryDirectory(prefix='poolbridge-xui-ci-') as name:
             # Existing-user and whole-inbound routing use the same guarded merge.
             xui.execute('xui_apply',config,{'mode':'inbound','inbound_id':inbound['id'],'listen':listen})
             xui.execute('xui_apply',config,{'mode':'user','email':'untouched-ci','inbound_id':inbound['id'],'listen':listen})
-            rules,_=client.template();assert rules['routing']['rules'][0].get('user')
+            rules,_=client.template();assert xui.api_rule(rules['routing']['rules'][0]) and rules['routing']['rules'][1].get('user')
             for record in list(xui.read()['records']):xui.execute('xui_remove',config,{'id':record['id']})
             assert len(xui.inbound_clients(next(r for r in client.inbounds() if r['id']==inbound['id'])))==2
             xui.execute('xui_disconnect',config,{})

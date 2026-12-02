@@ -257,6 +257,11 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'))
 
 
+def api_rule(rule):
+    tags = rule.get('inboundTag', [])
+    return rule.get('outboundTag') == 'api' and ('api' in tags if isinstance(tags, list) else tags == 'api')
+
+
 def current_record(template, record):
     rules = template.get('routing', {}).get('rules', [])
     matches = [r for r in rules if r.get('ruleTag') == record['rule']['ruleTag']]
@@ -308,6 +313,8 @@ def mutate(config, data, client, value, remove=False):
     rules = after.setdefault('routing', {}).setdefault('rules', [])
     if not isinstance(rules, list):
         raise ValueError('Unsupported 3x-ui routing rules')
+    if not rules or not api_rule(rules[0]):
+        raise ValueError('Initialize internal API routing by saving Xray settings once in 3x-ui, then retry')
     records = copy.deepcopy(value.get('records', []))
     for existing in records:
         current_record(before, existing)
@@ -391,9 +398,10 @@ def mutate(config, data, client, value, remove=False):
     # Specific user rules must precede whole-inbound managed rules. Preserve all
     # unrelated rules in their original order, including their original objects.
     owned = {r['rule']['ruleTag'] for r in records}
-    after['routing']['rules'] = ([r['rule'] for r in records if r['mode'] == 'user']+
+    after['routing']['rules'] = ([r for r in rules if api_rule(r)]+
+                                [r['rule'] for r in records if r['mode'] == 'user']+
                                 [r['rule'] for r in records if r['mode'] == 'inbound']+
-                                [r for r in rules if r.get('ruleTag') not in owned])
+                                [r for r in rules if r.get('ruleTag') not in owned and not api_rule(r)])
     transaction = {'before': before, 'after': after, 'test_url': test_url, 'store_before': value, 'created': created}
     journal(transaction)
     try:
@@ -408,11 +416,15 @@ def mutate(config, data, client, value, remove=False):
             raise ValueError('3x-ui settings could not be verified')
         write({**value, 'records': records})
         path('xui-transaction.json').unlink()
-    except Exception:
+    except Exception as error:
         try:
             recover(client)
-        except Exception:
-            raise RuntimeError('3x-ui operation is incomplete. Recovery journal retained; use Recover before making further changes') from None
+        except Exception as recovery_error:
+            # Only our fixed validation errors may reach the UI; never reflect
+            # arbitrary upstream bodies or exception arguments containing secrets.
+            reason = str(error) if isinstance(error, ValueError) else 'Unexpected local failure'
+            recovery_reason = str(recovery_error) if isinstance(recovery_error, ValueError) else 'Recovery unavailable'
+            raise RuntimeError('3x-ui operation is incomplete. '+reason+'. '+recovery_reason+'. Journal retained; use Recover') from None
         raise ValueError('3x-ui operation failed; previous settings were restored') from None
     if created:
         try:

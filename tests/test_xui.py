@@ -83,7 +83,7 @@ class XuiIntegration(unittest.TestCase):
         self.server.daemon_threads = True
         self.server.token = 'private-test-token-123456'
         self.server.template = {'log': {'loglevel':'warning'}, 'dns': {'servers':['1.1.1.1']},
-            'outbounds':[{'tag':'direct','protocol':'freedom'}], 'routing': {'domainStrategy':'AsIs', 'rules':[{'type':'field','ip':['geoip:private'],'outboundTag':'direct'}]}}
+            'outbounds':[{'tag':'direct','protocol':'freedom'}], 'routing': {'domainStrategy':'AsIs', 'rules':[{'type':'field','inboundTag':['api'],'outboundTag':'api'},{'type':'field','ip':['geoip:private'],'outboundTag':'direct'}]}}
         self.original = copy.deepcopy(self.server.template)
         self.server.inbounds = [{'id':1,'tag':'inbound-443','port':443,'protocol':'vless','enable':True,'remark':'test',
             'streamSettings':{'network':'tcp','security':'reality'},'settings':{'clients':[{'id':'existing-uuid','email':'existing','subId':'old-sub'}]}}]
@@ -118,8 +118,9 @@ class XuiIntegration(unittest.TestCase):
         c=self.server.inbounds[0]['settings']['clients'][-1]
         self.assertEqual(c['totalGB'],int(2.5*1024**3));self.assertEqual(c['flow'],'xtls-rprx-vision')
         self.assertEqual(self.server.template['dns'],self.original['dns'])
-        self.assertEqual(self.server.template['routing']['rules'][-1],self.original['routing']['rules'][0])
-        rule=self.server.template['routing']['rules'][0]
+        self.assertEqual(self.server.template['routing']['rules'][-1],self.original['routing']['rules'][-1])
+        self.assertEqual(self.server.template['routing']['rules'][0],self.original['routing']['rules'][0])
+        rule=self.server.template['routing']['rules'][1]
         self.assertEqual(rule['user'],['new-user'])
         self.assertEqual(self.server.template['outbounds'][-1]['settings']['servers'][0]['port'],10801)
         self.assertEqual(self.server.test_urls,['https://existing.example/test'])
@@ -133,7 +134,7 @@ class XuiIntegration(unittest.TestCase):
         xui.execute('xui_apply',self.config,data)
         self.assertEqual(len(xui.read()['records']),2)
         rules=self.server.template['routing']['rules']
-        self.assertEqual(rules[0]['user'],['existing']);self.assertEqual(rules[1]['inboundTag'],['inbound-443'])
+        self.assertEqual(rules[1]['user'],['existing']);self.assertEqual(rules[2]['inboundTag'],['inbound-443'])
         self.assertEqual(len(self.server.clients),1)
 
     def test_duplicate_email_and_missing_mapping_rejected_before_mutations(self):
@@ -169,7 +170,7 @@ class XuiIntegration(unittest.TestCase):
 
     def test_external_managed_rule_edit_is_not_overwritten(self):
         self.connect();xui.execute('xui_apply',self.config,{**self.data,'mode':'user','email':'existing'})
-        self.server.template['routing']['rules'][0]['outboundTag']='direct'
+        self.server.template['routing']['rules'][1]['outboundTag']='direct'
         snapshot=copy.deepcopy(self.server.template)
         with self.assertRaisesRegex(ValueError,'outside'):xui.execute('xui_apply',self.config,{**self.data,'mode':'inbound'})
         self.assertEqual(snapshot,self.server.template)

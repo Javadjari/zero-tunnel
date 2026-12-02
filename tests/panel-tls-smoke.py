@@ -20,7 +20,8 @@ help_text = tls.run([binary, '--help', 'all']).stdout
 assert '--ip-address' in help_text and '--preferred-profile' in help_text
 
 settings = panel.read_settings()
-core_cert = Path('/etc/poolbridge/server.crt').read_bytes()
+core_path = Path('/etc/poolbridge/server.crt')
+core_cert = core_path.read_bytes() if core_path.exists() else None
 name, ip = 'poolbridge-panel-8.8.8.8', '8.8.8.8'
 source = Path('/etc/poolbridge/acme/config/live') / name
 source.mkdir(parents=True, exist_ok=True)
@@ -41,7 +42,7 @@ with tempfile.TemporaryDirectory() as folder:
     response.read()
     conn.close()
     assert before_pid == subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', panel.UNIT]).strip()
-    assert Path('/etc/poolbridge/server.crt').read_bytes() == core_cert, 'Tunnel certificate changed'
+    assert (core_path.read_bytes() if core_path.exists() else None) == core_cert, 'Tunnel certificate changed'
     cert, key = tls.paths()
     assert key.stat().st_mode & 0o777 == 0o600
     before_meta = tls.metadata_path().read_bytes()

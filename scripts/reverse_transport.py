@@ -121,11 +121,11 @@ def identity(kind, identifier):
     cert, key = target/'server.crt', target/'server.key'
     if not cert.exists() or not key.exists():
         with tempfile.TemporaryDirectory(dir=target) as temp:
-            subprocess.run(['openssl', 'req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:prime256v1',
-                            '-nodes', '-days', '3650', '-subj', '/CN=poolbridge', '-addext', 'subjectAltName=DNS:poolbridge',
-                            '-keyout', str(Path(temp)/'key'), '-out', str(Path(temp)/'cert')], check=True, capture_output=True, timeout=10)
-            ssh.write(key, (Path(temp)/'key').read_text())
-            ssh.write(cert, (Path(temp)/'cert').read_text())
+            # Reuse the shipped P-256 certificate generator: no extra package,
+            # private-key arguments, or dependency on the host's OpenSSL config.
+            subprocess.run([ssh.CORE, 'cert', '-dir', temp], check=True, capture_output=True, timeout=10)
+            ssh.write(key, (Path(temp)/'server.key').read_text())
+            ssh.write(cert, (Path(temp)/'server.crt').read_text())
     return cert.read_text()
 
 

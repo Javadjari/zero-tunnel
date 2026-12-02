@@ -212,6 +212,9 @@ def execute(action, data):
     with locked():
         progress('validate')
         config = m.load() if m.CONFIG.exists() else None
+        if action in {'xui_connect', 'xui_inventory', 'xui_apply', 'xui_remove', 'xui_recover', 'xui_disconnect'}:
+            import xui
+            return xui.execute(action, config, data)
         if action == 'setup':
             if config:
                 raise ValueError('Server is already configured')

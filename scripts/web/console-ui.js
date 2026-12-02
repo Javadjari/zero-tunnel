@@ -1,13 +1,13 @@
 'use strict';
 // Small, dependency-free views. Network state comes from the authenticated APIs.
 let quickDraft=null, historyRange=900, monitorHistory=[], historyFetchedAt=0;
-const rolePages={iran:['overview','servers','mappings','monitoring','protocols','logs','settings'],foreign:['overview','exits','keys','monitoring','logs','settings'],setup:['overview','logs','settings']};
+const rolePages={iran:['overview','servers','mappings','xui','monitoring','protocols','logs','settings'],foreign:['overview','exits','keys','monitoring','logs','settings'],setup:['overview','logs','settings']};
 const isIran=()=>state.config?.role==='iran';
 function roleNavigation(){
   const role=state.config?.role||'setup',allowed=rolePages[role]||rolePages.setup;
   document.body.dataset.role=role;
   if(!allowed.includes(page)){page='overview';history.replaceState(null,'','#overview');}
-  document.querySelectorAll('[data-page]').forEach(button=>{button.hidden=!allowed.includes(button.dataset.page);if(!button.querySelector('svg')){const paths={overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',servers:'M3 4h18v6H3z M3 14h18v6H3z M6 7h1 M6 17h1',mappings:'M4 7h12 M12 3l4 4-4 4 M20 17H8 M12 13l-4 4 4 4',monitoring:'M2 12h5l3-8 4 16 3-8h5',protocols:'M4 4h6v6H4z M14 14h6v6h-6z M7 10v7h7',exits:'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20 M2 12h20 M12 2c-5 5-5 15 0 20 M12 2c5 5 5 15 0 20',keys:'M14 4a6 6 0 1 1-4 10l-6 6H2v-3l6-6a6 6 0 0 1 6-7 M16 7h.01',logs:'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2'};button.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[button.dataset.page]+'"/></svg>');}});
+  document.querySelectorAll('[data-page]').forEach(button=>{button.hidden=!allowed.includes(button.dataset.page);if(!button.querySelector('svg')){const paths={xui:'M3 5h18v14H3z M7 9l3 3-3 3 M13 15h4',overview:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',servers:'M3 4h18v6H3z M3 14h18v6H3z M6 7h1 M6 17h1',mappings:'M4 7h12 M12 3l4 4-4 4 M20 17H8 M12 13l-4 4 4 4',monitoring:'M2 12h5l3-8 4 16 3-8h5',protocols:'M4 4h6v6H4z M14 14h6v6h-6z M7 10v7h7',exits:'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20 M2 12h20 M12 2c-5 5-5 15 0 20 M12 2c5 5 5 15 0 20',keys:'M14 4a6 6 0 1 1-4 10l-6 6H2v-3l6-6a6 6 0 0 1 6-7 M16 7h.01',logs:'M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5',settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2'};button.insertAdjacentHTML('afterbegin','<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[button.dataset.page]+'"/></svg>');}});
   $('#side-role').textContent=role==='iran'?'IRAN / درگاه اتصال':role==='foreign'?'FOREIGN / مرکز خروجی':'SETUP / راه‌اندازی';
   $('.avatar').textContent=role==='iran'?'IR':role==='foreign'?'EX':'PB';
 }

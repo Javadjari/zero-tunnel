@@ -3,8 +3,9 @@ Description=PoolBridge resource budget (keeps memory outside the tunnel group av
 
 [Slice]
 MemoryAccounting=yes
-MemoryHigh=35%
-MemoryMax=45%
+MemoryHigh=400000000
+MemoryMax=500000000
+MemorySwapMax=0
 CPUAccounting=yes
 CPUWeight=20
 IOAccounting=yes

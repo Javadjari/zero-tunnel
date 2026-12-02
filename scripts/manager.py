@@ -308,19 +308,20 @@ def add_remote(config):
             # Validate before prompting for the secret.
             ssh_transport.endpoint(address or '')
             token = getpass.getpass('API key / کلید ۲۰ کاراکتری: ').strip()
-            print('1) SSH (recommended)\n2) Hedioum / native pool (TLS or SSH)\n3) BackPack / reverse TCPMux')
-            protocol = {'1': 'ssh', '2': 'hedioum', '3': 'backpack'}.get(ask('Transport', '1'))
+            print('1) SSH (recommended)\n2) Hedioum / native pool (TLS or SSH)\n3) BackPack / reverse TCPMux\n4) Rathole / Noise\n5) FRP / TLS Mux')
+            protocol = {'1': 'ssh', '2': 'hedioum', '3': 'backpack', '4': 'rathole', '5': 'frp'}.get(ask('Transport', '1'))
             if not protocol:
-                raise ValueError('Select 1..3')
+                raise ValueError('Select 1..5')
             backpack = {'callback': ask('Reachable Iran IP:TCP-port'), 'mode': ask('BackPack mode tcp/tcpmux', 'tcpmux')} if protocol == 'backpack' else None
-            remote = ssh_transport.connect(address, token, secrets.token_hex(6), protocol, backpack=backpack)
+            reverse = {'callback': ask('Reachable Iran IP:TCP-port')} if protocol in ('rathole', 'frp') else None
+            remote = ssh_transport.connect(address, token, secrets.token_hex(6), protocol, backpack=backpack, reverse=reverse)
         info = inventory(remote)
         remote['name'] = ask('Foreign server name', f"foreign-{len(config['remotes'])+1}")
         candidate = copy.deepcopy(config)
         candidate['remotes'].append(remote)
         add_mapping(candidate, remote, info)
     except BaseException:
-        if remote and remote.get('transport') in ('ssh', 'hedioum', 'backpack'):
+        if remote and remote.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp'):
             ssh_transport.remove(remote['id'])
         raise
 
@@ -480,7 +481,7 @@ def menu():
                 config['remotes'].remove(r)
                 config['mappings'] = [m for m in config['mappings'] if m['remote_id'] != r['id']]
                 save(config)
-                if r.get('transport') in ('ssh', 'hedioum', 'backpack'):
+                if r.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp'):
                     ssh_transport.remove(r['id'])
             elif option == '7':
                 xray(config)
@@ -510,7 +511,7 @@ def menu():
 
 def logs():
     subprocess.run(['journalctl', '-u', SERVICE, '-u', 'poolbridge-ssh', '-u', 'poolbridge-link-*',
-                    '-u', 'poolbridge-hedioum-*', '-u', 'poolbridge-backpack-*', '-n', '120', '--no-pager'], check=False)
+                    '-u', 'poolbridge-hedioum-*', '-u', 'poolbridge-rathole-*', '-u', 'poolbridge-frp-*', '-u', 'poolbridge-backpack-*', '-n', '120', '--no-pager'], check=False)
 
 
 def main():

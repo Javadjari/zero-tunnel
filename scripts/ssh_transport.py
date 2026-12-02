@@ -171,9 +171,11 @@ ConnectionAttempts 1
 ''')
 
 
-def connect(address, token, identifier, protocol='ssh', backpack=None):
-    if protocol not in ('ssh', 'hedioum', 'backpack'):
-        raise ValueError('Choose SSH, Hedioum or BackPack')
+def connect(address, token, identifier, protocol='ssh', backpack=None, reverse=None):
+    if protocol not in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp'):
+        raise ValueError('Choose a supported carrier')
+    import resource_budget
+    resource_budget.admit()
     identifier = remote_id(identifier)
     host, p = endpoint(address)
     keys = material(token)
@@ -192,11 +194,13 @@ def connect(address, token, identifier, protocol='ssh', backpack=None):
         except subprocess.CalledProcessError as error:
             raise ValueError('SSH connection failed: ' + error.stderr.strip()[:1000]) from None
         metadata = json.loads(response.stdout)
+        if protocol in ('rathole', 'frp') and 'reverse-v1' not in metadata.get('capabilities', []):
+            raise ValueError('Update the foreign server to PoolBridge 0.8 first: sudo poolbridge update')
         if protocol == 'backpack' and 'backpack-v1' not in metadata.get('capabilities', []):
             raise ValueError('Update the foreign server to PoolBridge 0.7 first: sudo poolbridge update')
         if protocol == 'hedioum' and 'hedioum' not in metadata.get('capabilities', []):
             raise ValueError('Update the foreign server to PoolBridge 0.5 first: sudo poolbridge update')
-        if metadata.get('control_version') == 1 and protocol != 'backpack':
+        if metadata.get('control_version') == 1 and protocol not in ('backpack', 'rathole', 'frp'):
             ops.progress('foreign_setup')
             metadata = control_request(cfg, protocol)
         elif protocol == 'hedioum':
@@ -212,7 +216,18 @@ def connect(address, token, identifier, protocol='ssh', backpack=None):
                   'address': f'127.0.0.1:{local}', 'token': token, 'fingerprint': pin,
                   'tls_port': tls_port}
         ops.progress('services')
-        if protocol == 'backpack':
+        if protocol in ('rathole', 'frp'):
+            import reverse_transport as rt
+            import manager as m
+            local_config = m.load() if m.CONFIG.exists() else {}
+            reverse = reverse or {}
+            remote['reverse'] = {'callback': rt.bp.callback(reverse.get('callback', ''), local_config.get('allow_private', False))}
+            ops.free_port(preferred=endpoint(remote['reverse']['callback'])[1])
+            write(folder/'reverse.json', json.dumps({'engine': protocol, **remote['reverse']}))
+            rt.link(remote)
+            ops.progress('foreign_setup')
+            rt.sync_foreign(remote)
+        elif protocol == 'backpack':
             import backpack_transport as bp
             import manager as m
             local_config = m.load() if m.CONFIG.exists() else {}
@@ -308,6 +323,14 @@ def remove(identifier, keep_keys=False):
     hd.remove(identifier)
     import backpack_transport as bp
     folder = ETC/'ssh'/identifier
+    import reverse_transport as rt
+    if (folder/'reverse.json').exists():
+        try:
+            control_call(folder/'client.conf', {'action': 'reverse_remove', 'id': identifier}, timeout=15)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            keep_keys = True
+    for kind in rt.ENGINES:
+        rt.stop(kind, 'server', identifier)
     if (folder/'backpack.json').exists():
         try:
             control_call(folder/'client.conf', {'action': 'backpack_remove', 'id': identifier}, timeout=15)
@@ -335,6 +358,8 @@ def wait_ready(remote, timeout=25):
             return m.inventory(dict(remote, timeout=max(0.1, min(3, deadline-time.monotonic()))))
         except (OSError, http.client.HTTPException) as error:
             if time.monotonic() >= deadline:
+                if remote.get('transport') in ('rathole', 'frp'):
+                    raise ValueError(remote['transport']+' did not pass the pinned TLS/API check. Allow the Iran callback TCP port from the foreign server; inspect poolbridge native units. Previous connection preserved.') from None
                 if remote.get('transport') == 'backpack':
                     raise ValueError('BackPack did not pass the pinned TLS/API check. Allow the Iran callback TCP port from the foreign server and inspect poolbridge-backpack units. Previous connection preserved.') from None
                 raise ValueError('Authenticated SSH forward did not become ready ('+type(error).__name__+
@@ -351,14 +376,16 @@ def restore(config):
             server(profile)
         hd.server(config)
     for remote in config.get('remotes', []):
-        if remote.get('endpoint') and remote.get('transport') in ('ssh', 'hedioum', 'backpack'):
+        if remote.get('endpoint') and remote.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp'):
             host, port = endpoint(remote['endpoint'])
             client_files(ETC / 'ssh' / remote_id(remote['id']), host, port, material(remote['token']))
-            if remote.get('transport') != 'backpack': link(remote)
+            if remote.get('transport') not in ('backpack', 'rathole', 'frp'): link(remote)
             if remote.get('transport') == 'hedioum':
                 hd.link(remote)
     import backpack_transport as bp
     bp.restore(config)
+    import reverse_transport as rt
+    rt.restore(config)
 
 
 def uninstall():
@@ -367,6 +394,8 @@ def uninstall():
     hd.uninstall()
     import backpack_transport as bp
     bp.uninstall()
+    import reverse_transport as rt
+    rt.uninstall()
     upgrade.clean_removed_services()
     for path in UNITS.glob('poolbridge-link-*.service'):
         identifier = path.name[len('poolbridge-link-'):-len('.service')].split('-')[0]

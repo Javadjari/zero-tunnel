@@ -21,6 +21,7 @@ systemctl is-active --quiet poolbridge
 python3 tests/ssh-smoke.py
 python3 tests/credentials-smoke.py
 python3 tests/backpack-smoke.py
+python3 tests/reverse-smoke.py
 python3 tests/upgrade-smoke.py
 python3 tests/hedioum-smoke.py
 python3 tests/panel-smoke.py

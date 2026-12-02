@@ -22,3 +22,5 @@ CLI-only Persian rendering (unmodified pure-Python sources in scripts/vendor):
 Licenses, LGPL/GPL texts and editable library source are distributed alongside
 these modules. They are imported only for visual CLI rendering; no compiled
 extension or new runtime service is added. Users may replace the library files.
+
+Optional native engines: Rathole v0.5.0 (rathole-org/rathole) and FRP v0.72.0 (fatedier/frp), Apache-2.0. Unmodified upstream release archives are checksum pinned and downloaded only when selected. Source and licenses: https://github.com/rathole-org/rathole/tree/v0.5.0 and https://github.com/fatedier/frp/tree/v0.72.0 .

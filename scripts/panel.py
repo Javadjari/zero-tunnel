@@ -155,7 +155,7 @@ def public_config(config):
         return None
     import credentials as server_credentials
     return {'api_keys': server_credentials.public(config), **{key: config.get(key) for key in ('role', 'listen', 'ssh_port', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'exits', 'mappings')},
-            'remotes': [{key: r.get(key) for key in ('id', 'name', 'address', 'endpoint', 'transport', 'backpack', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'active_exit_ids')} for r in config.get('remotes', [])]}
+            'remotes': [{key: r.get(key) for key in ('id', 'name', 'address', 'endpoint', 'transport', 'backpack', 'reverse', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'active_exit_ids')} for r in config.get('remotes', [])]}
 
 
 def services(config):
@@ -165,8 +165,12 @@ def services(config):
         units += ['poolbridge-ssh-key-'+k['id']+'.service' for k in config.get('api_keys', [])]
         import hedioum_transport as hd
         units += [hd.PREFIX+'server-'+hd.exit_key(e['id'])+'.service' for e in config.get('exits', []) if e['id'] in config.get('hedioum_ports', {})]
+    if config and config['role'] == 'foreign':
+        units += [f"poolbridge-{v['engine']}-client-{identifier}.service" for identifier,v in config.get('reverse_links', {}).items()]
     if config:
         for r in config.get('remotes', []):
+            if r.get('transport') in ('rathole', 'frp'):
+                units += [f"poolbridge-{r['transport']}-server-{r['id']}.service"]
             if r.get('transport') in ('ssh', 'hedioum', 'backpack'):
                 units += [f"poolbridge-backpack-server-{r['id']}.service" if r.get('transport') == 'backpack' else f"poolbridge-link-{r['id']}.service"]
                 if r.get('transport') == 'hedioum':
@@ -200,7 +204,7 @@ def settings_action(data):
 
 
 def start_job(action, data):
-    allowed = {'setup', 'add_remote', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
+    allowed = {'setup', 'add_remote', 'add_path', 'create_key', 'rename_key', 'revoke_key', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
                'save_exits', 'hedioum_ports', 'key_info', 'check_remote', 'backpack_info', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings'}
     if action not in allowed:
         raise ValueError('Unknown action')
@@ -379,7 +383,7 @@ class Handler(BaseHTTPRequestHandler):
                 if demo:
                     return self.reply(200, {'text': 'Preview mode · no server logs'})
                 result = subprocess.run(['journalctl', '-u', 'poolbridge', '-u', 'poolbridge-ssh', '-u', 'poolbridge-link-*',
-                                         '-u', 'poolbridge-backpack-*', '-u', 'poolbridge-hedioum-*', '-u', 'poolbridge-update-*', '-n', '120', '--no-pager', '-o', 'short-iso'],
+                                         '-u', 'poolbridge-backpack-*', '-u', 'poolbridge-rathole-*', '-u', 'poolbridge-frp-*', '-u', 'poolbridge-hedioum-*', '-u', 'poolbridge-update-*', '-n', '120', '--no-pager', '-o', 'short-iso'],
                                         capture_output=True, text=True, timeout=10)
                 return self.reply(200, {'text': result.stdout[-60000:]})
             if route == 'api/xray':
@@ -464,16 +468,18 @@ def demo_state(role="iran"):
     history = [{'time': now-(59-i)*5, 'cpu': 18+math.sin(i/7)*5, 'memory_used': 1.2e9, 'memory_total': 4e9,
                 'rx_bps': (55+math.sin(i/5)*18)*1e6, 'tx_bps': (35+math.cos(i/7)*12)*1e6,
                 'uptime': 126430, 'load': 0.6, 'disk_used': 12e9, 'disk_total': 80e9} for i in range(60)]
-    remotes = [{'id': 'a'*12, 'name': 'Frankfurt · Primary', 'endpoint': '192.0.2.10:9444', 'transport': 'ssh'},
-               {'id': 'b'*12, 'name': 'Amsterdam · Edge', 'endpoint': '192.0.2.20:48721', 'transport': 'backpack', 'backpack': {'mode': 'tcpmux', 'callback': '192.0.2.1:50329'}}]
+    remotes = [{'id': char*12, 'name': 'سرور اروپا', 'endpoint': '192.0.2.10:9444', 'transport': kind,
+                'reverse': {'callback': '192.0.2.1:'+str(50330+i)}}
+               for i, (char, kind) in enumerate(zip('abc', ('ssh', 'rathole', 'frp')))]
     result = {'demo': True, 'config': {'role': 'iran', 'remotes': remotes, 'mappings': [
-        {'name': 'EU · Main', 'listen': '127.0.0.1:10801', 'remote_id': 'a'*12, 'exit_id': 'one'},
-        {'name': 'EU · Backup', 'listen': '127.0.0.1:10802', 'remote_id': 'b'*12, 'exit_id': 'two'}]},
-        'metrics': {'history': history, 'remotes': {r['id']: {'online': True, 'checked_at': now, 'latency_ms': 68+i*11,
-
-        'active_connections': 124-i*40, 'exits': [{'id': 'one' if i == 0 else 'two', 'name': 'Exit '+str(i+1), 'ip': f'192.0.2.{10+i}'}]} for i, r in enumerate(remotes)}},
+        {'name': 'مسیر '+str(i+1), 'listen': '127.0.0.1:'+str(10801+i), 'remote_id': r['id'], 'exit_id': 'one'}
+        for i,r in enumerate(remotes)]},
+        'metrics': {'budget': {'current': 186000000, 'limit': 442000000}, 'history': history,
+                    'remotes': {r['id']: {'online': True, 'checked_at': now, 'latency_ms': 68+i*11,
+                    'active_connections': 4+i, 'exits': [{'id': 'one', 'name': 'خروجی اصلی', 'ip': '192.0.2.20'}]}
+                    for i,r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
-        'version': '0.7.1', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
+        'version': '0.8.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
         'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
     if role == 'foreign':
         result['config'] = {'role': 'foreign', 'ssh_port': 9444, 'exits': [], 'api_keys': [

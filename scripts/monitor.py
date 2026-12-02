@@ -36,8 +36,10 @@ class Monitor:
         threading.Thread(target=self.loop, daemon=True).start()
 
     def snapshot(self, history=True):
+        import resource_budget
+        budget = resource_budget.snapshot()
         with self.lock:
-            return {'history': list(self.history) if history else [], 'remotes': dict(self.remotes)}
+            return {'budget': budget, 'history': list(self.history) if history else [], 'remotes': dict(self.remotes)}
 
     def sample(self):
         now = time.time()

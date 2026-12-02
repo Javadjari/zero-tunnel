@@ -23,3 +23,5 @@ small,.stat small,.stat-label,.card-head small,.topology-caption,.legend,td smal
 .resource-pending{height:5px;border-radius:4px;background:var(--line)}
 
 .login-orbit,.login-orbit i{animation:none!important}.protocol-card h2{font-family:var(--font)}
+/* Keep independent ICMP/API measurements on separate lines in the table. */
+.table-scroll td > div > small { display: block; direction: ltr; white-space: nowrap; }

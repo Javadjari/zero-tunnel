@@ -22,6 +22,8 @@ def progress(stage):
         callback(stage)
 
 CATALOG = [
+    {'id': 'rathole', 'name': 'Rathole', 'recommended': False, 'network': 'TCP / Noise', 'description': 'تونل معکوس مستقل با Noise و هویت پین‌شده؛ تنظیم خودکار دو سمت از ایران'},
+    {'id': 'frp', 'name': 'FRP', 'recommended': False, 'network': 'TCP / TLS / Mux', 'description': 'تونل معکوس مستقل با TLS تأییدشده و یک pool کوچک؛ بدون پنل یا مانیتورینگ اضافه'},
     {'id': 'backpack', 'name': 'BackPack', 'recommended': False, 'network': 'TCP', 'description': 'موتور مستقل reverse با TCP یا TCPMux؛ مدیریت دو سمت از ایران و TLS پین‌شده روی داده'},
     {'id': 'ssh', 'name': 'SSH', 'recommended': True, 'network': 'TCP', 'description': 'اتصال استاندارد SSH با TLS پین‌شده؛ سبک و دارای اتصال مجدد خودکار'},
     {'id': 'hedioum', 'name': 'Hedioum · Mimic Pool', 'recommended': False, 'network': 'TCP', 'description': 'موتور کم‌مصرف هدیوم با TLS یا SSH mimic و چند جریان روی اتصال مشترک'}]
@@ -82,14 +84,14 @@ def secret_info(config):
             'hedioum_ports': config.get('hedioum_ports', {})}
 
 
-def enroll(config, address, token, name, protocol='ssh', backpack=None):
+def enroll(config, address, token, name, protocol='ssh', backpack=None, reverse=None):
     import manager as m
     if config['role'] != 'iran' or len(config['remotes']) >= 64:
         raise ValueError('Only Iran servers can add up to 64 foreign connections')
     if protocol not in [p['id'] for p in CATALOG]:
         raise ValueError('Select a supported protocol')
     name = label(name)
-    remote = m.ssh_transport.connect(address, token, secrets.token_hex(6), protocol, backpack=backpack)
+    remote = m.ssh_transport.connect(address, token, secrets.token_hex(6), protocol, backpack=backpack, reverse=reverse)
     try:
         info = m.inventory(remote)
         remote['name'] = name
@@ -162,6 +164,8 @@ def execute(action, data):
                     keys.remove(key)
                     config['backpack_links'] = {i: v for i, v in config.get('backpack_links', {}).items()
                                                 if v.get('credential_id') != key['id']}
+                    config['reverse_links'] = {i: v for i, v in config.get('reverse_links', {}).items()
+                                               if v.get('credential_id') != key['id']}
             try:
                 m.save(config)
                 if action == 'create_key':
@@ -174,6 +178,10 @@ def execute(action, data):
                     for identifier, value in previous.get('backpack_links', {}).items():
                         if value.get('credential_id') == key['id']:
                             bp.stop('client', identifier)
+                    import reverse_transport as rt
+                    for identifier, value in previous.get('reverse_links', {}).items():
+                        if value.get('credential_id') == key['id']:
+                            rt.stop(value['engine'], 'client', identifier)
             except BaseException:
                 m.save(previous)
                 if action == 'create_key':
@@ -187,7 +195,13 @@ def execute(action, data):
                         'id': key['id'], 'name': key['name'], 'api_key': key['token'], 'ssh_port': key['ssh_port']}
             return {'message': 'Key revoked and its managed connections stopped' if action == 'revoke_key' else 'Key name saved'}
         if action == 'add_remote':
-            return enroll(config, data['address'], data['token'], data['name'], data.get('protocol', 'ssh'), data.get('backpack'))
+            return enroll(config, data['address'], data['token'], data['name'], data.get('protocol', 'ssh'), data.get('backpack'), data.get('reverse'))
+        if action == 'add_path':
+            if config['role'] != 'iran': raise ValueError('Add transport paths on Iran')
+            remote = next(r for r in config['remotes'] if r['id'] == data['id'])
+            if not remote.get('endpoint'): raise ValueError('Re-enroll legacy connections first')
+            return enroll(config, remote['endpoint'], remote['token'], data.get('name', remote['name']),
+                          data['protocol'], data.get('backpack'), data.get('reverse'))
         if action == 'backpack_info':
             if config['role'] != 'iran':
                 raise ValueError('Inspect BackPack from the Iran panel')
@@ -209,6 +223,14 @@ def execute(action, data):
             protocol = data['protocol']
             if protocol not in [p['id'] for p in CATALOG] or not remote.get('endpoint'):
                 raise ValueError('Re-enroll legacy TLS connections with main IP and API key')
+            if protocol in ('rathole', 'frp') and remote.get('transport') == protocol:
+                import reverse_transport as rt
+                value = data.get('reverse') or remote['reverse']
+                settings = {'callback': rt.bp.callback(value['callback'], config.get('allow_private', False))}
+                if settings == remote['reverse']:
+                    rt.link(remote)
+                    rt.sync_foreign(remote)
+                    return {'message': 'Native path checked and synchronized; all SOCKS ports preserved'}
             if protocol == 'backpack' and remote.get('transport') == 'backpack':
                 import backpack_transport as bp
                 value = data.get('backpack') or remote['backpack']
@@ -232,7 +254,7 @@ def execute(action, data):
                         raise
                     return {'message': 'BackPack mode changed on both servers; local ports preserved'}
             progress('connect')
-            replacement = m.ssh_transport.connect(remote['endpoint'], remote['token'], secrets.token_hex(6), protocol, backpack=data.get('backpack'))
+            replacement = m.ssh_transport.connect(remote['endpoint'], remote['token'], secrets.token_hex(6), protocol, backpack=data.get('backpack'), reverse=data.get('reverse'))
             try:
                 progress('verify')
                 m.inventory(replacement)
@@ -256,7 +278,7 @@ def execute(action, data):
                 config['remotes'].remove(remote)
                 config['mappings'] = [item for item in config['mappings'] if item['remote_id'] != remote['id']]
             m.save(config)
-            if action == 'remove_remote' and remote.get('transport') in ('ssh', 'hedioum', 'backpack'):
+            if action == 'remove_remote' and remote.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp'):
                 m.ssh_transport.remove(remote['id'])
         elif action == 'add_mapping':
             remote = next(r for r in config['remotes'] if r['id'] == data['remote_id'])
@@ -339,11 +361,12 @@ def execute(action, data):
             progress('services')
             units = [m.SERVICE]
             units += [p.name for pattern in ('poolbridge-link-*.service', 'poolbridge-hedioum-*.service',
-                      'poolbridge-ssh.service', 'poolbridge-backpack-*.service') for p in m.ssh_transport.UNITS.glob(pattern)]
+                      'poolbridge-ssh*.service', 'poolbridge-backpack-*.service', 'poolbridge-rathole-*.service', 'poolbridge-frp-*.service') for p in m.ssh_transport.UNITS.glob(pattern)]
             m.run('systemctl', 'reset-failed', *sorted(set(units)))
             template = (m.SOURCE / 'scripts' / 'poolbridge.service').read_text()
             m.ssh_transport.write(m.ssh_transport.UNITS / m.SERVICE, template, 0o644)
-            m.ssh_transport.write(m.ssh_transport.UNITS / 'poolbridge.slice', (m.SOURCE / 'scripts/poolbridge.slice').read_text(), 0o644)
+            import resource_budget
+            m.ssh_transport.write(m.ssh_transport.UNITS / 'poolbridge.slice', resource_budget.slice_text(), 0o644)
             m.run('systemctl', 'daemon-reload')
             # Force regeneration even when a vendor unit is active but unhealthy.
             for path in m.ssh_transport.UNITS.glob('poolbridge-hedioum-*.service'):
@@ -366,6 +389,9 @@ def execute(action, data):
                     if remote.get('transport') == 'backpack':
                         import backpack_transport as bp
                         bp.sync_foreign(remote)
+                    if remote.get('transport') in ('rathole', 'frp'):
+                        import reverse_transport as rt
+                        rt.sync_foreign(remote)
                     m.inventory(dict(remote, timeout=5))
                 except (OSError, ValueError, subprocess.SubprocessError):
                     failures.append(remote['name'])
@@ -379,6 +405,9 @@ def execute(action, data):
                 if remote.get('transport') == 'backpack':
                     import backpack_transport as bp
                     bp.sync_foreign(remote)
+                if remote.get('transport') in ('rathole', 'frp'):
+                    import reverse_transport as rt
+                    rt.sync_foreign(remote)
             m.run('systemctl', 'reset-failed', m.SERVICE)
             m.run('systemctl', 'restart', m.SERVICE)
         elif action == 'update':
@@ -401,7 +430,7 @@ def execute(action, data):
             if not isinstance(restored, dict) or restored.get('role') != config['role']:
                 raise ValueError('Restore must match the current role')
             # Only restore core data. Never accept arbitrary certificate paths or managed SSH endpoints.
-            for field in ('cert', 'key', 'token', 'legacy_tokens', 'api_keys', 'listen', 'ssh_port', 'backpack_links', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'remotes'):
+            for field in ('cert', 'key', 'token', 'legacy_tokens', 'api_keys', 'listen', 'ssh_port', 'backpack_links', 'reverse_links', 'hedioum_ports', 'hedioum_mimic', 'hedioum_server_name', 'remotes'):
                 if field in config:
                     restored[field] = config[field]
                 else:

@@ -21,7 +21,7 @@ def metadata():
     info = json.loads(result.stdout)
     config = credentials.view(m.load(), KEY_ID)
     ports = config.get('hedioum_ports', {})
-    info.update(control_version=1, capabilities=['ssh', 'hedioum', 'backpack-v1', 'ensure_transport'],
+    info.update(control_version=1, capabilities=['ssh', 'hedioum', 'backpack-v1', 'reverse-v1', 'ensure_transport'],
                 hedioum_mimic=config.get('hedioum_mimic', 'tls'), hedioum_server_name=config.get('hedioum_server_name', ''),
                 hedioum_exits=[dict(e, port=ports[e['id']]) for e in config.get('exits', []) if e['id'] in ports])
     return info
@@ -52,6 +52,22 @@ def ensure_transport(protocol):
 
 
 def dispatch(request):
+    if isinstance(request, dict) and request.get('action') in ('reverse_apply', 'reverse_remove'):
+        import reverse_transport as rt
+        import operations as ops
+        expected = {'action', 'id', 'engine', 'callback', 'public', 'local_port'} if request['action'] == 'reverse_apply' else {'action', 'id'}
+        if set(request) != expected: raise ValueError('Invalid native control schema')
+        ssh.remote_id(request['id'])
+        with ops.locked():
+            config = m.load()
+            credentials.view(config, KEY_ID)
+            if config.get('role') != 'foreign': raise ValueError('Native control requires foreign role')
+            if request['action'] == 'reverse_apply':
+                m.run('systemctl', 'start', m.SERVICE, capture_output=True, timeout=15)
+                rt.apply_foreign(config, request, key_id=KEY_ID)
+            else:
+                rt.remove_foreign(config, request['id'], key_id=KEY_ID)
+        return metadata()
     if isinstance(request, dict) and request.get('action') in ('backpack_apply', 'backpack_remove', 'backpack_status'):
         import backpack_transport as bp
         import operations as ops

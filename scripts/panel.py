@@ -40,6 +40,38 @@ AUDIT = deque(maxlen=200)
 LOCK = threading.RLock()
 EXECUTOR = ThreadPoolExecutor(max_workers=1)
 PBKDF_ROUNDS = 600000
+REMEMBER_SECONDS = 30*24*3600
+
+
+def remembered_path():
+    return SETTINGS.with_name('panel-sessions.json')
+
+
+def auth_stamp(settings):
+    return hashlib.sha256(json.dumps([settings.get(k) for k in ('username', 'password_hash', 'path')]).encode()).hexdigest()
+
+
+def read_remembered(settings):
+    try:
+        value = json.loads(remembered_path().read_text())
+        if not isinstance(value, dict) or len(value) > 64:
+            return {}
+        now = time.time()
+        return {key: item for key, item in value.items() if isinstance(item, dict)
+                and item.get('auth') == auth_stamp(settings) and isinstance(item.get('expires'), (int, float))
+                and now < item['expires'] <= now+REMEMBER_SECONDS+60 and isinstance(item.get('csrf'), str)}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def save_remembered(value):
+    m.atomic_bytes(remembered_path(), json.dumps(value).encode())
+
+
+def revoke_sessions():
+    with LOCK:
+        SESSIONS.clear()
+        remembered_path().unlink(missing_ok=True)
 
 
 def read_settings():
@@ -97,6 +129,8 @@ def install(port=None, path=None, username=None, reset=False):
     if not (certs / 'server.crt').exists():
         m.run(m.CORE, 'cert', '-dir', str(certs))
     save_settings(settings)
+    if reset:
+        revoke_sessions()
     m.ssh_transport.write(m.ssh_transport.UNITS / UNIT, f'''[Unit]
 Description=PoolBridge HTTPS management console
 After=network-online.target
@@ -115,16 +149,21 @@ MemoryMax=192M
 WantedBy=multi-user.target
 ''', 0o644)
     m.ssh_transport.start(UNIT)
+    import panel_tls
+    panel_tls.restore_timer()
     info(settings, password)
 
 
 def info(settings=None, password=None):
     settings = settings or read_settings()
+    import panel_tls
+    tls_status = panel_tls.status()
     try:
         addresses = [ip for ip, _ in m.discover() if ipaddress.ip_address(ip).is_global]
         host = next((ip for ip in addresses if ':' not in ip), addresses[0] if addresses else 'SERVER_IP')
     except (OSError, ValueError, subprocess.SubprocessError):
         host = 'SERVER_IP'
+    host = tls_status.get('ip', host)
     if ':' in host:
         host = '['+host+']'
     print(f"Panel URL: https://{host}:{settings['port']}{settings['path']}")
@@ -133,7 +172,8 @@ def info(settings=None, password=None):
         print('Panel password (shown once):', password)
     else:
         print('Reset password: sudo poolbridge panel reset')
-    print(f"Allow TCP {settings['port']} from your management IP. HTTPS uses a self-signed certificate.")
+    print(f"Allow TCP {settings['port']} from your management IP. TLS: {tls_status['kind']}")
+    print('IP certificate: sudo poolbridge panel ssl')
 
 
 def audit(action, state):
@@ -196,8 +236,7 @@ def settings_action(data):
     settings.update(port=port, path=path)
     credentials(settings, data.get('username', settings['username']), data.get('password') or data['current_password'])
     save_settings(settings)
-    with LOCK:
-        SESSIONS.clear()
+    revoke_sessions()
     subprocess.run(['systemd-run', '--unit', 'poolbridge-panel-reload-'+secrets.token_hex(4), '--on-active=3s',
                     '/usr/bin/systemctl', 'restart', UNIT], check=True, capture_output=True)
     return {'message': 'Panel settings saved. Sign in again.', 'port': port, 'path': path, 'relogin': True}
@@ -205,7 +244,7 @@ def settings_action(data):
 
 def start_job(action, data):
     allowed = {'setup', 'add_remote', 'add_path', 'create_key', 'rename_key', 'revoke_key', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
-               'save_exits', 'hedioum_ports', 'key_info', 'check_remote', 'backpack_info', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings'}
+               'save_exits', 'hedioum_ports', 'key_info', 'check_remote', 'backpack_info', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings', 'panel_ssl'}
     if action not in allowed:
         raise ValueError('Unknown action')
     with LOCK:
@@ -227,7 +266,11 @@ def start_job(action, data):
             JOBS[identifier]['state'] = 'running'
         audit(action, 'started')
         try:
-            result = settings_action(data) if action == 'panel_settings' else ops.execute(action, data)
+            if action == 'panel_ssl':
+                import panel_tls
+                result = panel_tls.issue(data)
+            else:
+                result = settings_action(data) if action == 'panel_settings' else ops.execute(action, data)
             with LOCK:
                 JOBS[identifier].update(state='success', stage='complete', finished=time.time(), result=result)
             audit(action, 'success')
@@ -281,6 +324,17 @@ class Server(ThreadingHTTPServer):
         connection, address = super().get_request()
         connection.settimeout(15)
         if getattr(self, 'tls', None):
+            import panel_tls
+            # Only replace the context after a complete certificate/key pair has been validated.
+            stamp = panel_tls.stamp()
+            if stamp != getattr(self, 'tls_stamp', None):
+                with LOCK:
+                    if stamp != getattr(self, 'tls_stamp', None):
+                        try:
+                            self.tls = panel_tls.context()
+                            self.tls_stamp = stamp
+                        except (OSError, ValueError, ssl.SSLError):
+                            pass  # Keep the working certificate on failed renewal/deployment.
             connection = self.tls.wrap_socket(connection, server_side=True, do_handshake_on_connect=False)
         return connection, address
 
@@ -337,7 +391,9 @@ class Handler(BaseHTTPRequestHandler):
             return None
         with LOCK:
             session = SESSIONS.get(identifier)
-            if session and session['expires'] > time.time() and session['last'] > time.time()-1800:
+            if not session:
+                session = read_remembered(self.server.settings).get(hashlib.sha256(identifier.encode()).hexdigest())
+            if session and session.get('auth') == auth_stamp(self.server.settings) and session['expires'] > time.time() and (session.get('remember') or session['last'] > time.time()-1800):
                 session['last'] = time.time()
                 return session
             SESSIONS.pop(identifier, None)
@@ -365,6 +421,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(401, {'error': 'Sign in required'})
             if route == 'api/state':
                 if demo:
+                    if self.server.demo_role == 'login':
+                        return self.reply(401, {'error': 'Sign in required'})
                     return self.reply(200, demo_state(self.server.demo_role))
                 config = m.load() if m.CONFIG.exists() else None
                 with LOCK:
@@ -373,7 +431,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {'config': public_config(config), 'metrics': self.server.monitor.snapshot(history=urlsplit(self.path).query != 'history=0'),
                     **self.server.inventory(config),
                     'protocols': ops.CATALOG, 'csrf': session['csrf'], 'username': self.server.settings['username'],
-                    'panel': {key: self.server.settings[key] for key in ('port', 'path')}, 'version': (m.SOURCE/'VERSION').read_text().strip(),
+                    'panel': {**{key: self.server.settings[key] for key in ('port', 'path')}, 'tls': __import__('panel_tls').status()}, 'version': (m.SOURCE/'VERSION').read_text().strip(),
                     'hostname': socket.gethostname(), 'audit': audit_items, 'jobs': jobs, 'time': time.time()})
             if route.startswith('api/jobs/'):
                 with LOCK:
@@ -423,8 +481,7 @@ class Handler(BaseHTTPRequestHandler):
             if not hmac.compare_digest(self.headers.get('X-CSRF-Token', ''), session['csrf']):
                 return self.reply(403, {'error': 'CSRF check failed'})
             if route == 'api/logout':
-                with LOCK:
-                    SESSIONS.clear()
+                revoke_sessions()
                 return self.reply(200, {'message': 'Signed out'}, cookie=f"pb_session=; Path={self.server.settings['path']}; Max-Age=0; Secure; HttpOnly; SameSite=Strict")
             if route == 'api/action':
                 return self.reply(202, {'id': start_job(data['action'], data.get('data', {}))})
@@ -447,7 +504,9 @@ class Handler(BaseHTTPRequestHandler):
         if not check_password(self.server.settings, data.get('username', ''), data.get('password', '')):
             audit('login', 'failed')
             return self.reply(401, {'error': 'Username or password is incorrect'})
+        remember = data.get('remember') is True
         identifier, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+        lifetime = REMEMBER_SECONDS if remember else 8*3600
         with LOCK:
             ATTEMPTS.pop(ip, None)
             for key in list(SESSIONS):
@@ -455,9 +514,19 @@ class Handler(BaseHTTPRequestHandler):
                     del SESSIONS[key]
             if len(SESSIONS) >= 256:
                 SESSIONS.pop(next(iter(SESSIONS)))
-            SESSIONS[identifier] = {'csrf': csrf, 'expires': now+8*3600, 'last': now}
+            session = {'csrf': csrf, 'expires': now+lifetime, 'last': now, 'remember': remember, 'auth': auth_stamp(self.server.settings)}
+            if remember:
+                saved = read_remembered(self.server.settings)
+                if len(saved) >= 64:
+                    saved.pop(min(saved, key=lambda key: saved[key]['expires']))
+                saved[hashlib.sha256(identifier.encode()).hexdigest()] = session
+                save_remembered(saved)
+            else:
+                SESSIONS[identifier] = session
         audit('login', 'success')
-        cookie = f"pb_session={identifier}; Path={self.server.settings['path']}; Secure; HttpOnly; SameSite=Strict; Max-Age=28800"
+        cookie = f"pb_session={identifier}; Path={self.server.settings['path']}; Secure; HttpOnly; SameSite=Strict"
+        if remember:
+            cookie += f'; Max-Age={lifetime}'
         self.reply(200, {'csrf': csrf}, cookie=cookie)
 
 
@@ -479,7 +548,7 @@ def demo_state(role="iran"):
                     'active_connections': 15, 'exits': [{'id': 'one', 'name': 'خروجی اصلی', 'ip': '192.0.2.20'}]}
                     for i,r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
-        'version': '0.8.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},
+        'version': '0.8.1', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/', 'tls': {'kind': 'self-signed', 'renewal': None}},
         'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
     if role == 'foreign':
         result['config'] = {'role': 'foreign', 'ssh_port': 9444, 'exits': [], 'api_keys': [
@@ -499,10 +568,9 @@ def serve(demo=False, port=8765, demo_role="iran"):
     server = Server((settings['bind'], settings['port']), Handler)
     server.settings, server.demo, server.demo_role = settings, demo, demo_role
     if not demo:
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        context.minimum_version = ssl.TLSVersion.TLSv1_2
-        context.load_cert_chain(m.ETC/'panel-tls/server.crt', m.ETC/'panel-tls/server.key')
-        server.tls = context
+        import panel_tls
+        server.tls = panel_tls.context()
+        server.tls_stamp = panel_tls.stamp()
         server.monitor = Monitor(m.ETC)
         server.monitor.start()
     print(f"PoolBridge console listening on {settings['bind']}:{settings['port']}{settings['path']}", flush=True)
@@ -514,11 +582,11 @@ def serve(demo=False, port=8765, demo_role="iran"):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', nargs='?', default='info', choices=['install', 'setup', 'reset', 'info', 'serve', 'demo', 'disable'])
+    parser.add_argument('command', nargs='?', default='info', choices=['install', 'setup', 'reset', 'info', 'serve', 'demo', 'disable', 'ssl', 'tls-deploy', 'tls-renew'])
     parser.add_argument('--port', type=int)
     parser.add_argument('--path')
     parser.add_argument('--username')
-    parser.add_argument('--demo-role', choices=['iran', 'foreign'], default='iran')
+    parser.add_argument('--demo-role', choices=['iran', 'foreign', 'login'], default='iran')
     args = parser.parse_args()
     if args.command in ('install', 'setup', 'reset'):
         install(args.port, args.path, args.username, args.command == 'reset')
@@ -528,6 +596,14 @@ def main():
         serve(args.command == 'demo', args.port or 8765, args.demo_role)
     elif args.command == 'disable':
         m.run('systemctl', 'disable', '--now', UNIT)
+    elif args.command in ('ssl', 'tls-deploy', 'tls-renew'):
+        import panel_tls
+        if args.command == 'ssl':
+            panel_tls.menu()
+        elif args.command == 'tls-deploy':
+            panel_tls.deploy()
+        else:
+            panel_tls.renew()
 
 
 if __name__ == '__main__':

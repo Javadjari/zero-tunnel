@@ -414,6 +414,9 @@ def update(source=None, repo=None, ref='main'):
 
 
 def uninstall(purge=False):
+    import panel_tls
+    panel_tls.uninstall()
+    (ETC / 'panel-sessions.json').unlink(missing_ok=True)
     subprocess.run(['systemctl', 'disable', '--now', 'poolbridge-panel.service'], check=False)
     Path('/etc/systemd/system/poolbridge-panel.service').unlink(missing_ok=True)
     ssh_transport.uninstall()
@@ -458,7 +461,7 @@ def menu():
             print('\nPoolBridge / مدیریت تونل\n1) Status / IPs\n2) ' +
                   ('Main IP / 20-character API key\n3) Scan / rename exit IPs' if config['role'] == 'foreign' else
                    'Add foreign server\n3) Add local port / exit mapping\n4) Remove mapping\n5) Rename mapping\n6) Remove foreign server\n7) Xray outbound JSON') +
-                  '\n12) Rename foreign server (Iran)\n13) API keys (Foreign)\n8) Restart\n9) Logs\n10) Update\n11) Uninstall\n0) Exit')
+                  '\n12) Rename foreign server (Iran)\n13) API keys (Foreign)\n14) Panel / login / IP SSL certificate\n8) Restart\n9) Logs\n10) Update\n11) Uninstall\n0) Exit')
             option = ask('Select', '0')
             config = load()
             if option == '0':
@@ -491,6 +494,17 @@ def menu():
                 ops.execute('rename_remote', {'id': remote['id'], 'name': ask('New name')})
             elif option == '13':
                 keys_menu()
+            elif option == '14':
+                import panel
+                print('1) Panel info\n2) IP SSL certificate / automatic renewal\n3) Reset panel password\n0) Back')
+                choice = ask('Select', '1')
+                if choice == '1':
+                    panel.info()
+                elif choice == '2':
+                    import panel_tls
+                    panel_tls.menu()
+                elif choice == '3':
+                    panel.install(reset=True)
             elif option == '8':
                 ssh_transport.restore(config)
                 run('systemctl', 'reset-failed', SERVICE)

@@ -84,4 +84,14 @@ subprocess.run(['systemctl', 'is-active', '--quiet', 'poolbridge'], check=True)
 assert '/usr/local/lib/poolbridge/poolbridge-core' in unit.read_text()
 assert request('api/logout', {}, cookie, csrf)[0] == 200
 assert request('api/state', cookie=cookie)[0] == 401
+status, headers, body = request('api/login', {'username': 'ciadmin', 'password': password, 'remember': True})
+assert status == 200 and 'Max-Age=2592000' in headers['Set-Cookie']
+cookie, csrf = headers['Set-Cookie'].split(';')[0], json.loads(body)['csrf']
+assert cookie.split('=', 1)[1] not in panel.remembered_path().read_text()
+assert panel.remembered_path().stat().st_mode & 0o777 == 0o600
+subprocess.run(['systemctl', 'restart', panel.UNIT], check=True)
+time.sleep(2)
+assert request('api/state', cookie=cookie)[0] == 200, 'Remembered session lost after real systemd restart'
+assert request('api/logout', {}, cookie, csrf)[0] == 200
+assert request('api/state', cookie=cookie)[0] == 401
 print('HTTPS login, sessions, CSRF, secret redaction and real management action passed.')

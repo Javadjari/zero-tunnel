@@ -39,7 +39,7 @@ class Contract(BaseHTTPRequestHandler):
             s.reads += 1
             if s.conflict_at == s.reads:
                 s.template['external_change'] = True
-            obj = {'xraySetting': s.template, 'outboundTestUrl': 'https://existing.example/test'}
+            obj = json.dumps({'xraySetting': s.template, 'outboundTestUrl': 'https://existing.example/test'})
         elif route == 'xray/update':
             s.template = json.loads(data['xraySetting'][0])
             s.test_urls.append(data['outboundTestUrl'][0])

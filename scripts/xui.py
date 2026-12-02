@@ -142,7 +142,7 @@ class Client:
             raise ValueError('3x-ui API could not be read; check local address, port and base path') from None
 
     def template(self):
-        envelope = self.request('xray/', {})
+        envelope = decoded(self.request('xray/', {}))
         if not isinstance(envelope, dict):
             raise ValueError('Unsupported 3x-ui Xray settings response')
         template = decoded(envelope.get('xraySetting'))

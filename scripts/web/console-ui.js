@@ -34,7 +34,7 @@ function budgetCard(){const b=state.metrics.budget;return b?resource('حافظه
 function seriesChart(rows,series,max=100){
   if(rows.length<2)return empty('در انتظار نمونه‌های بیشتر','نمودار پس از دریافت حداقل دو نمونه نمایش داده می‌شود.');
   const start=rows[0].time,end=rows.at(-1).time,paths=series.map(([key,label,color])=>{let path='',pen=false;for(const row of rows){const v=row[key];if(!Number.isFinite(v)){pen=false;continue;}path+=(pen?' L':' M')+((row.time-start)/Math.max(1,end-start)*600).toFixed(2)+','+(150-Math.min(max,Math.max(0,v))/max*135).toFixed(2);pen=true;}return `<path d="${path}" fill="none" stroke="${color}" stroke-width="2.5" vector-effect="non-scaling-stroke"/>`;}).join('');
-  return `<div class="chart-wrap"><svg viewBox="0 0 600 165" class="chart" preserveAspectRatio="none" role="img" aria-label="${esc(series.map(s=>s[1]).join('، '))}"><path class="gridline" d="M0 15H600 M0 60H600 M0 105H600 M0 150H600"/>${paths}</svg><div class="chart-labels"><span>${clock(start)}</span><span>${max}%</span><span>${clock(end)}</span></div><div class="chart-legend">${series.map(([,label,color],i)=>`<span class="series-label series-${i}">${esc(label)}</span>`).join('')}</div></div>`;
+  return `<div class="chart-wrap"><svg viewBox="0 0 600 165" class="chart" preserveAspectRatio="none" role="img" aria-label="${esc(series.map(s=>s[1]).join('، '))}"><path class="gridline" d="M0 15H600 M0 60H600 M0 105H600 M0 150H600"/>${paths}</svg><div class="chart-labels"><span>${clock(start)}</span><span>${max}%</span><span>${clock(end)}</span></div><div class="chart-legend">${series.map(([key,label,color],i)=>`<span class="series-label series-${key}">${esc(label)}</span>`).join('')}</div></div>`;
 }
 function monitoring(){
   const s=latestSample(),rows=monitorHistory.length?monitorHistory:state.metrics.history||[],b=state.metrics.budget||{},age=s.time?Math.floor(Date.now()/1000-s.time):null;
@@ -52,7 +52,7 @@ function submitCaption(){return action==='inspect_server'?'دریافت خروج
 function quickStart(id=''){
   quickDraft=null;
   if(id){const r=state.config.remotes.find(r=>r.id===id);quickDraft={id,name:r.name};modal('افزودن سریع مسیرها','<p>دریافت خروجی‌های همین سرور از کانال امن…</p>');quickInspect(quickDraft).catch(e=>{$('#modal-body').innerHTML='<p class="error">'+esc(e.message)+'</p>';});return;}
-  modal('اتصال سریع به سرور خارج',`<div class="wizard-steps"><b class="active">۱ · اطلاعات سرور</b><span>۲ · پروتکل و پورت</span><span>۳ · نتیجه</span></div><p>IP و کلید را یک‌بار وارد کن؛ در مرحلهٔ بعد چند مسیر هم‌زمان می‌سازی.</p><div class="form-grid">${field('name','نام سرور')}${field('ip','IP اصلی خارج','','text','بدون پورت و https://')}${field('control_port','پورت کنترل',9444,'number')}${field('token','API key بیست‌کاراکتری','','password')}</div>`,'inspect_server');$('#submit-action').textContent=submitCaption();
+  $('#modal').classList.add('wizard-modal');modal('اتصال سریع به سرور خارج',`<div class="wizard-steps"><b class="active">۱ · اطلاعات سرور</b><span>۲ · پروتکل و پورت</span><span>۳ · نتیجه</span></div><p>IP و کلید را یک‌بار وارد کن؛ در مرحلهٔ بعد چند مسیر هم‌زمان می‌سازی.</p><div class="form-grid">${field('name','نام سرور')}${field('ip','IP اصلی خارج','','text','بدون پورت و https://')}${field('control_port','پورت کنترل',9444,'number')}${field('token','API key بیست‌کاراکتری','','password')}</div>`,'inspect_server');$('#submit-action').textContent=submitCaption();
 }
 async function quickInspect(data){
   const draft={...data};

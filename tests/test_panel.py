@@ -35,6 +35,55 @@ class PanelSecurity(unittest.TestCase):
     def setUp(self):
         panel.SESSIONS.clear()
         panel.ATTEMPTS.clear()
+        settings_patch = patch.object(panel, 'SETTINGS', Path(self.folder.name) / 'panel.json')
+        settings_patch.start()
+        self.addCleanup(settings_patch.stop)
+        panel.remembered_path().unlink(missing_ok=True)
+
+    def test_remembered_session_survives_restart_and_idle_without_storing_bearer(self):
+        with patch.object(panel, 'audit'):
+            status, headers, data = self.request('api/login', {'username': 'admin', 'password': 'test-password-12345', 'remember': True})
+        self.assertEqual(status, 200)
+        self.assertIn('Max-Age=2592000', headers['Set-Cookie'])
+        cookie = headers['Set-Cookie'].split(';')[0]
+        saved = panel.remembered_path().read_text()
+        self.assertNotIn(cookie.split('=', 1)[1], saved)
+        self.assertNotIn('test-password-12345', saved)
+        records = json.loads(saved)
+        for item in records.values():
+            item['last'] = time.time()-86400
+        panel.save_remembered(records)
+        panel.SESSIONS.clear()  # Simulated panel process restart.
+        with patch.object(panel, 'start_job', return_value='test'):
+            self.assertEqual(self.request('api/action', {'action': 'restart'}, {'Cookie': cookie, 'X-CSRF-Token': data['csrf']})[0], 202)
+        self.assertEqual(self.request('api/logout', {}, {'Cookie': cookie, 'X-CSRF-Token': data['csrf']})[0], 200)
+        self.assertFalse(panel.remembered_path().exists())
+        self.assertEqual(self.request('api/action', {'action': 'restart'}, {'Cookie': cookie, 'X-CSRF-Token': data['csrf']})[0], 401)
+
+    def test_normal_login_is_browser_session_and_expires_on_idle(self):
+        with patch.object(panel, 'audit'):
+            status, headers, _ = self.request('api/login', {'username': 'admin', 'password': 'test-password-12345', 'remember': 'false'})
+        self.assertEqual(status, 200)
+        self.assertNotIn('Max-Age', headers['Set-Cookie'])
+        self.assertFalse(panel.remembered_path().exists())
+        for item in panel.SESSIONS.values():
+            item['last'] = time.time()-1801
+        self.assertEqual(self.request('api/action', {'action': 'restart'}, {'Cookie': headers['Set-Cookie'].split(';')[0]})[0], 401)
+
+    def test_remembered_expiry_and_credential_change_revoke_access(self):
+        with patch.object(panel, 'audit'):
+            _, headers, _ = self.request('api/login', {'username': 'admin', 'password': 'test-password-12345', 'remember': True})
+        records = panel.read_remembered(self.settings)
+        for item in records.values():
+            item['expires'] = time.time()-1
+        panel.save_remembered(records)
+        cookie = headers['Set-Cookie'].split(';')[0]
+        self.assertEqual(self.request('api/action', {'action': 'restart'}, {'Cookie': cookie})[0], 401)
+        for item in records.values():
+            item['expires'] = time.time()+3600
+            item['auth'] = 'old-credential-fingerprint'
+        panel.save_remembered(records)
+        self.assertEqual(self.request('api/action', {'action': 'restart'}, {'Cookie': cookie})[0], 401)
 
     def request(self, path, body=None, headers=None):
         connection = http.client.HTTPConnection(self.address, timeout=5)

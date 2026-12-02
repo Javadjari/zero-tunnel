@@ -47,6 +47,10 @@ jobs:
           sys.argv = ['bootstrap.py', '--ref', ref, '--no-setup', '--no-save-token']
           exec(compile(code, 'bootstrap.py', 'exec'), {'__name__': '__main__', 'BOOTSTRAP_TOKEN': token})
           PY
+      - name: Verify pinned Certbot and console TLS hot reload
+        run: |
+          sudo /usr/local/lib/poolbridge/poolbridge-core cert -dir /etc/poolbridge
+          sudo env "PATH=$PATH" python3 tests/panel-tls-smoke.py
       - name: Install, configure, update, rollback, uninstall
         run: sudo env "PATH=$PATH" bash tests/ubuntu-smoke.sh
       - name: Cross compile

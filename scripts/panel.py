@@ -476,7 +476,7 @@ def demo_state(role="iran"):
         for i,r in enumerate(remotes)]},
         'metrics': {'budget': {'current': 186000000, 'limit': 442000000}, 'history': history,
                     'remotes': {r['id']: {'online': True, 'checked_at': now, 'latency_ms': 68+i*11,
-                    'active_connections': 4+i, 'exits': [{'id': 'one', 'name': 'خروجی اصلی', 'ip': '192.0.2.20'}]}
+                    'active_connections': 15, 'exits': [{'id': 'one', 'name': 'خروجی اصلی', 'ip': '192.0.2.20'}]}
                     for i,r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
         'version': '0.8.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/'},

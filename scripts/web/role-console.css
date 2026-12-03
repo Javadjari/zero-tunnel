@@ -11,3 +11,5 @@ body[data-role]{background:var(--bg)}body[data-role] .sidebar{background:var(--s
 body[data-role] .nav-item{display:flex;align-items:center;gap:12px}body[data-role] .nav-item:before{display:none}body[data-role] .range-switch button.selected{background:rgba(var(--role-rgb),.14);color:var(--accent);border-color:var(--accent)}
 
 .series-ram_percent:before{background:#c5aaff}.series-managed_percent:before{background:#87e2bc}.mobile-logout{display:none}@media(max-width:760px){.top-actions .mobile-logout{display:inline-flex;font-size:12px;padding:8px 10px}.top-actions{gap:7px}.breadcrumb{display:none}}
+
+.xui-intro{display:flex;justify-content:space-between;align-items:center;gap:24px;padding:26px;margin-bottom:20px}.xui-intro p{direction:ltr;text-align:right;overflow-wrap:anywhere}.xui-intro small{color:var(--muted);line-height:1.9}.xui-actions,.xui-tools{display:flex;flex-wrap:wrap;gap:12px}.xui-tools{margin:24px 0}.xui-actions{flex-shrink:0}@media(max-width:760px){.xui-intro{flex-direction:column;align-items:stretch;padding:20px}.xui-tools button{flex:1;min-width:140px}.xui-actions{flex-shrink:1}}

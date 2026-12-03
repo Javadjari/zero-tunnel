@@ -244,7 +244,8 @@ def settings_action(data):
 
 def start_job(action, data):
     allowed = {'setup', 'add_remote', 'add_path', 'create_key', 'rename_key', 'revoke_key', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
-               'save_exits', 'hedioum_ports', 'key_info', 'check_remote', 'backpack_info', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings', 'panel_ssl', 'inspect_server', 'quick_add', 'edit_mapping'}
+               'save_exits', 'hedioum_ports', 'key_info', 'check_remote', 'backpack_info', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings', 'panel_ssl', 'inspect_server', 'quick_add', 'edit_mapping',
+               'xui_connect', 'xui_inventory', 'xui_apply', 'xui_remove', 'xui_recover', 'xui_disconnect'}
     if action not in allowed:
         raise ValueError('Unknown action')
     with LOCK:
@@ -273,6 +274,12 @@ def start_job(action, data):
                 result = settings_action(data) if action == 'panel_settings' else ops.execute(action, data)
             with LOCK:
                 JOBS[identifier].update(state='success', stage='complete', finished=time.time(), result=result)
+                # Large inventories and share links are transient UI results.
+                # Keep only the most recent result for each integration action.
+                if action.startswith('xui_'):
+                    for old_id, old in JOBS.items():
+                        if old_id != identifier and old['action'] == action and old['state'] == 'success':
+                            old['result'] = {'message': 'Result expired; refresh the 3x-ui view'}
             audit(action, 'success')
         except Exception as error:
             # Do not reflect subprocess arguments/configuration or credentials.
@@ -406,6 +413,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404, {'error': 'Not found'})
             assets = {'': ('index.html', 'text/html; charset=utf-8'), 'app.js': ('app.js', 'text/javascript; charset=utf-8'),
                       'console-ui.js': ('console-ui.js', 'text/javascript; charset=utf-8'),
+                      'xui-ui.js': ('xui-ui.js', 'text/javascript; charset=utf-8'),
                       'role-console.css': ('role-console.css', 'text/css; charset=utf-8'),
                       'style.css': ('style.css', 'text/css; charset=utf-8'),
                       'fonts/Vazir-Variable.woff2': ('fonts/Vazir-Variable.woff2', 'font/woff2')}
@@ -430,7 +438,7 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     audit_items = list(AUDIT)[:30]
                     jobs = [{key: job.get(key) for key in ('id', 'action', 'state', 'time', 'error')} for job in JOBS.values()][-20:]
-                return self.reply(200, {'config': public_config(config), 'metrics': self.server.monitor.snapshot(history=urlsplit(self.path).query != 'history=0'),
+                return self.reply(200, {'config': public_config(config), 'xui': __import__('xui').public() if config and config.get('role') == 'iran' else None, 'metrics': self.server.monitor.snapshot(history=urlsplit(self.path).query != 'history=0'),
                     **self.server.inventory(config),
                     'protocols': ops.CATALOG, 'csrf': session['csrf'], 'username': self.server.settings['username'],
                     'panel': {**{key: self.server.settings[key] for key in ('port', 'path')}, 'tls': __import__('panel_tls').status()}, 'version': (m.SOURCE/'VERSION').read_text().strip(),
@@ -566,7 +574,7 @@ def demo_state(role="iran"):
                     'active_connections': 15, 'exits': [{'id': 'one', 'name': 'خروجی اصلی', 'ip': '192.0.2.20'}]}
                     for i,r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
-        'version': '0.9.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/', 'tls': {'kind': 'self-signed', 'renewal': None}},
+        'version': '0.10.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/', 'tls': {'kind': 'self-signed', 'renewal': None}},
         'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
     if role == 'foreign':
         result['config'] = {'role': 'foreign', 'ssh_port': 9444, 'exits': [

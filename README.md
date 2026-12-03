@@ -5,7 +5,7 @@
 
 **SSH · Rathole · FRP · Hedioum · BackPack**
 
-`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `v0.10.0`
+`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `v0.10.1`
 
 [نصب](#نصب) · [راه‌اندازی BackPack](docs/BACKPACK.md) · [پنل](docs/PANEL.md) · [تست‌ها](https://github.com/Javadjari/poolbridge/actions)
 

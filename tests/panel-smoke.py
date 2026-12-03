@@ -42,6 +42,20 @@ status, headers, body = request('api/state', cookie=cookie)
 assert status == 200, body
 state = json.loads(body)
 assert state['config']['role'] == 'foreign'
+# Verify the installed service also serves the Iran-only 3x-ui integration.
+# Restore the exact configuration even if the request fails.
+original_config = panel.m.CONFIG.read_bytes()
+try:
+    iran_config = json.loads(original_config)
+    iran_config.update(role='iran', remotes=[], mappings=[])
+    panel.m.atomic_bytes(panel.m.CONFIG, json.dumps(iran_config).encode())
+    status, _, iran_body = request('api/state', cookie=cookie)
+    assert status == 200, iran_body
+    iran_state = json.loads(iran_body)
+    assert iran_state['config']['role'] == 'iran'
+    assert iran_state['xui']['connected'] is False
+finally:
+    panel.m.atomic_bytes(panel.m.CONFIG, original_config)
 assert panel.m.load()['token'].encode() not in body
 assert settings['password_hash'].encode() not in body
 assert 'frame-ancestors' in headers['Content-Security-Policy']

@@ -52,7 +52,7 @@ async function refresh(force=false){
   if(refreshing||(document.hidden&&!force)||(paused&&!force)||busy)return;
   refreshing=true;$('#request-progress').hidden=false;
   try{state=await api(page==='overview'?'state':'state?history=0');csrf=state.csrf;if(page==='monitoring'&&(force||Date.now()-historyFetchedAt>60000)){monitorHistory=(await api('history?seconds='+historyRange)).history;historyFetchedAt=Date.now();}$('#global-error').hidden=true;render();}
-  catch(e){if(!$('#shell').hidden){$('#global-error').textContent=e.message+'؛ داده‌های قبلی ممکن است قدیمی باشند.';$('#global-error').hidden=false;$('#live-status').className='live stale';$('#live-status').textContent='ارتباط قطع است';}}
+  catch(e){if(!$('#shell').hidden){$('#global-error').textContent=e.message+'؛ داده‌های قبلی ممکن است قدیمی باشند.';$('#global-error').hidden=false;$('#live-status').className='live stale';$('#live-status').textContent='ارتباط قطع است';}else if($('#login').hidden){$('#login').hidden=false;$('#login-error').textContent='دریافت وضعیت پنل ناموفق بود. سرویس پنل و لاگ آن را بررسی کن.';}else if(csrf){$('#login-error').textContent='ورود انجام شد، اما دریافت وضعیت پنل ناموفق بود. لاگ سرویس پنل را بررسی کن.';}}
   finally{refreshing=false;$('#request-progress').hidden=true;}
 }
 function field(name,title,value='',type='text',hint='',required=true){return `<label>${title}<input name="${name}" type="${type}" value="${esc(value)}" ${required?'required':''} ${type==='number'?'min="1024" max="65535"':'maxlength="256"'}>${hint?`<small>${hint}</small>`:''}</label>`;}

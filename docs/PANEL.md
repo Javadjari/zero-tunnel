@@ -1,4 +1,4 @@
-# PoolBridge Console · 0.10.0
+# PoolBridge Console · 0.10.1
 
 کنسول شخصی برای مدیریت نقش سرور، IPهای خروجی، خارج‌ها، نگاشت SOCKS، پنج موتور SSH/Rathole/FRP/Hedioum/BackPack، وضعیت میزبان و عملیات نگهداری. رابط سادهٔ HTML/CSS/JavaScript و فونت وزیر Variable محلی است؛ CDN و کتابخانهٔ رابط خارجی ندارد.
 

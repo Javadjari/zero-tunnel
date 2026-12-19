@@ -1,7 +1,6 @@
 package bridge
 
 import (
- "bufio"
  "encoding/binary"
  "errors"
  "io"
@@ -67,10 +66,6 @@ func openSingleUDPTunnel(remote Remote, exit, target string)(net.Conn,error){
  // Reuse the pinned TLS and bearer-authenticated transport, but request a
  // dedicated endpoint. Hedioum needs separate carrier integration.
  if remote.Transport=="hedioum" {return nil,errors.New("UDP not yet supported over Hedioum")}
- conn,err:=net.DialTimeout("tcp",remote.Address,10*time.Second)
- if err!=nil{return nil,err}
- _=conn
  return nil,errors.New("UDP carrier endpoint not yet enabled")
 }
 
-var _ = bufio.NewReader

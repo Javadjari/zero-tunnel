@@ -79,9 +79,9 @@ func openSingleUDPTunnel(remote Remote, exit, target string)(net.Conn,error){
  req.Header.Set("Authorization","Bearer "+remote.Token)
  req.Header.Set("X-Exit-ID",exit)
  req.Header.Set("X-Target",target)
- if _,err=fmt.Fprintf(conn,"CONNECT /v1/udp HTTP/1.1\\r\\nHost: %s\\r\\n",remote.Address);err!=nil{conn.Close();return nil,err}
+ if _,err=fmt.Fprintf(conn,"CONNECT /v1/udp HTTP/1.1\r\nHost: %s\r\n",remote.Address);err!=nil{conn.Close();return nil,err}
  if err=req.Header.Write(conn);err!=nil{conn.Close();return nil,err}
- if _,err=io.WriteString(conn,"\\r\\n");err!=nil{conn.Close();return nil,err}
+ if _,err=io.WriteString(conn,"\r\n");err!=nil{conn.Close();return nil,err}
  reader:=bufio.NewReader(conn)
  resp,err:=http.ReadResponse(reader,req)
  if err!=nil{conn.Close();return nil,err}

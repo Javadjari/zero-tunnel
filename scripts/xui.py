@@ -249,7 +249,9 @@ def target(config, data):
         raise ValueError('Only a local 127.0.0.1 SOCKS mapping is supported')
     identity = '|'.join(str(mapping[k]) for k in ('listen', 'remote_id', 'exit_id'))
     tag = 'poolbridge-'+hashlib.sha256(identity.encode()).hexdigest()[:16]
-    outbound = {'tag': tag, 'protocol': 'socks', 'settings': {'servers': [{'address': host, 'port': int(port)}]}}
+    # Xray must send UDP datagrams through SOCKS5 UDP ASSOCIATE once the
+    # PoolBridge UDP relay is enabled. This setting does not enable UDP by itself.
+    outbound = {'tag': tag, 'protocol': 'socks', 'settings': {'servers': [{'address': host, 'port': int(port), 'udp': True}]}}
     return mapping, outbound
 
 

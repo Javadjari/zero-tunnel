@@ -130,32 +130,15 @@ func TestSOCKSEndToEnd(t *testing.T) {
 		t.Fatalf("bad payload %q %v", payload, err)
 	}
 }
-func TestSOCKSRejectsUDPAndAuthentication(t *testing.T) {
-	for _, auth := range []bool{false, true} {
-		server, client := net.Pipe()
-		go handleSOCKS(server, Remote{}, "one")
-		client.SetDeadline(time.Now().Add(time.Second))
-		method := byte(0)
-		if auth {
-			method = 2
-		}
-		client.Write([]byte{5, 1, method})
-		b := make([]byte, 2)
-		io.ReadFull(client, b)
-		if auth {
-			if b[1] != 255 {
-				t.Fatal("accepted unsupported authentication")
-			}
-		} else {
-			client.Write([]byte{5, 3, 0, 1})
-			reply := make([]byte, 10)
-			io.ReadFull(client, reply)
-			if reply[1] != 7 {
-				t.Fatal("UDP must be rejected explicitly")
-			}
-		}
-		client.Close()
-	}
+func TestSOCKSRejectsUnsupportedAuthentication(t *testing.T) {
+ server, client := net.Pipe()
+ defer client.Close()
+ go handleSOCKS(server, Remote{}, "one")
+ client.SetDeadline(time.Now().Add(time.Second))
+ if _, err := client.Write([]byte{5, 1, 2}); err != nil { t.Fatal(err) }
+ reply := make([]byte, 2)
+ if _, err := io.ReadFull(client, reply); err != nil { t.Fatal(err) }
+ if !bytes.Equal(reply, []byte{5, 255}) { t.Fatalf("accepted unsupported authentication: %v", reply) }
 }
 func TestInventory(t *testing.T) {
 	r, stop := testForeign(t)

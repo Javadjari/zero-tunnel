@@ -1,7 +1,11 @@
 package bridge
 
 import (
+ "bufio"
+ "crypto/tls"
  "encoding/binary"
+ "fmt"
+ "net/http"
  "errors"
  "io"
  "net"
@@ -62,10 +66,25 @@ func forwardUDPOnce(remote Remote, exit, target string, payload []byte) ([]byte,
  return result,err
 }
 
+// UDP relay carrier is a pinned-TLS request on the existing forwarded core port.
+// The foreign endpoint authenticates the bearer and checks the chosen exit.
 func openSingleUDPTunnel(remote Remote, exit, target string)(net.Conn,error){
- // Reuse the pinned TLS and bearer-authenticated transport, but request a
- // dedicated endpoint. Hedioum needs separate carrier integration.
- if remote.Transport=="hedioum" {return nil,errors.New("UDP not yet supported over Hedioum")}
- return nil,errors.New("UDP carrier endpoint not yet enabled")
+ if remote.Transport=="hedioum" { return nil,errors.New("UDP not yet supported over Hedioum") }
+ dialer:=&net.Dialer{Timeout:10*time.Second,KeepAlive:30*time.Second}
+ conn,err:=tls.DialWithDialer(dialer,"tcp",remote.Address,PinnedTLS(remote.Fingerprint))
+ if err!=nil{return nil,err}
+ conn.SetDeadline(time.Now().Add(12*time.Second))
+ req,err:=http.NewRequest("CONNECT","https://"+remote.Address+"/v1/udp",nil)
+ if err!=nil{conn.Close();return nil,err}
+ req.Header.Set("Authorization","Bearer "+remote.Token)
+ req.Header.Set("X-Exit-ID",exit)
+ req.Header.Set("X-Target",target)
+ if _,err=fmt.Fprintf(conn,"CONNECT /v1/udp HTTP/1.1\\r\\nHost: %s\\r\\n",remote.Address);err!=nil{conn.Close();return nil,err}
+ if err=req.Header.Write(conn);err!=nil{conn.Close();return nil,err}
+ if _,err=io.WriteString(conn,"\\r\\n");err!=nil{conn.Close();return nil,err}
+ reader:=bufio.NewReader(conn)
+ resp,err:=http.ReadResponse(reader,req)
+ if err!=nil{conn.Close();return nil,err}
+ if resp.StatusCode!=200{conn.Close();return nil,fmt.Errorf("foreign UDP endpoint: HTTP %d",resp.StatusCode)}
+ return &bufferedConn{conn,reader},nil
 }
-

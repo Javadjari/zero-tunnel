@@ -144,7 +144,11 @@ func foreignHandler(c Config) http.Handler {
 			}{c.Exits, atomic.LoadInt64(&active), atomic.LoadInt64(&total), atomic.LoadInt64(&uploaded), atomic.LoadInt64(&downloaded)})
 			return
 		}
-		if r.Method != "CONNECT" || r.URL.Path != "/v1/tunnel" {
+		if r.Method == "CONNECT" && r.URL.Path == "/v1/udp" {
+            serveForeignUDP(w,r,c)
+            return
+        }
+        if r.Method != "CONNECT" || r.URL.Path != "/v1/tunnel" {
 			http.NotFound(w, r)
 			return
 		}
@@ -339,7 +343,7 @@ func handleSOCKS(conn net.Conn, remote Remote, exit string) {
 		socksReply(conn, 1)
 		return
 	}
-	if req[1] != 1 {
+	if req[1] != 1 && req[1] != 3 {
 		socksReply(conn, 7)
 		return
 	}
@@ -378,6 +382,11 @@ func handleSOCKS(conn net.Conn, remote Remote, exit string) {
 		return
 	}
 	target := net.JoinHostPort(host, fmt.Sprint(int(port[0])<<8|int(port[1])))
+    if req[1] == 3 {
+        conn.SetDeadline(time.Time{})
+        handleUDPAssociate(conn, remote, exit)
+        return
+    }
 	tunnel, err := openTunnel(remote, exit, target)
 	if err != nil {
 		socksReply(conn, 5)

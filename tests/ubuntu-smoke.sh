@@ -20,6 +20,7 @@ sleep 2
 systemctl is-active --quiet poolbridge
 python3 tests/ssh-smoke.py
 python3 tests/credentials-smoke.py
+python3 tests/new-carriers-smoke.py
 python3 tests/reverse-smoke.py
 python3 tests/backpack-smoke.py
 python3 tests/upgrade-smoke.py

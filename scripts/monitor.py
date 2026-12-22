@@ -90,6 +90,12 @@ class Monitor:
                 result[kind+'_pressure'] = float(dict(item.split('=') for item in line.split()[1:])['avg10'])
             except (OSError, ValueError, KeyError, StopIteration):
                 result[kind+'_pressure'] = None
+        try:
+            events = dict(line.split() for line in Path('/sys/fs/cgroup/poolbridge.slice/memory.events').read_text().splitlines())
+            result['oom_kills'] = int(events.get('oom_kill', 0))
+            result['memory_high_events'] = int(events.get('high', 0))
+        except (OSError, ValueError):
+            pass
         if self.previous:
             old_time, old_busy, old_total, old_rx, old_tx = self.previous
             elapsed = max(0.001, now-old_time)
@@ -120,6 +126,15 @@ class Monitor:
                     if len(self.ping_cache) >= 64: self.ping_cache.clear()
                     self.ping_cache[host] = cached
             result['ping'] = cached
+            # Separate the SSH control port from data-plane authentication.
+            _, port = m.ssh_transport.endpoint(remote['endpoint'])
+            started = time.monotonic()
+            try:
+                with socket.create_connection((host, port), timeout=2):
+                    result['control_tcp'] = {'ok': True, 'ms': round((time.monotonic()-started)*1000, 2)}
+            except OSError as error:
+                result['control_tcp'] = {'ok': False, 'error': type(error).__name__}
+
         return result
 
     def loop(self):
@@ -161,6 +176,6 @@ class Monitor:
                         checked = self.remotes.get(identifier, {}).get('checked_at', 0)
                         if identifier not in self.pending and time.time()-checked > 30:
                             self.pending[identifier] = self.pool.submit(self.probe, remote)
-            except (OSError, ValueError, sqlite3.Error, KeyError):
+            except (OSError, ValueError, sqlite3.Error, KeyError, TypeError):
                 pass
             self.stop.wait(10)

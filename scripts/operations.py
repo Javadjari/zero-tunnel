@@ -22,6 +22,12 @@ def progress(stage):
         callback(stage)
 
 CATALOG = [
+    {'id': 'frp-tcp', 'name': 'FRP TCP', 'recommended': False, 'network': 'TCP / TLS', 'description': 'Independent TLS connections'},
+    {'id': 'frp-ws', 'name': 'FRP WebSocket', 'recommended': False, 'network': 'TCP / WS + TLS', 'description': 'Reverse WebSocket with authenticated TLS'},
+    {'id': 'chisel', 'name': 'Chisel WSS', 'recommended': False, 'network': 'TCP / WSS + SSH', 'description': 'Independent authenticated reverse WebSocket'},
+    {'id': 'frp-quic', 'name': 'FRP QUIC', 'recommended': False, 'network': 'UDP / QUIC', 'description': 'Reverse QUIC, requires UDP reachability'},
+    {'id': 'frp-kcp', 'name': 'FRP KCP', 'recommended': False, 'network': 'UDP / KCP + TLS', 'description': 'Reverse KCP, requires UDP reachability'},
+
     {'id': 'rathole', 'name': 'Rathole', 'recommended': False, 'network': 'TCP / Noise', 'description': 'تونل معکوس مستقل با Noise و هویت پین‌شده؛ تنظیم خودکار دو سمت از ایران'},
     {'id': 'frp', 'name': 'FRP', 'recommended': False, 'network': 'TCP / TLS / Mux', 'description': 'تونل معکوس مستقل با TLS تأییدشده و یک pool کوچک؛ بدون پنل یا مانیتورینگ اضافه'},
     {'id': 'backpack', 'name': 'BackPack', 'recommended': False, 'network': 'TCP', 'description': 'موتور مستقل reverse با TCP یا TCPMux؛ مدیریت دو سمت از ایران و TLS پین‌شده روی داده'},
@@ -122,8 +128,8 @@ def quick_add(config, data):
     if config['role'] != 'iran':
         raise ValueError('Quick setup is available on Iran only')
     paths = data.get('paths')
-    if not isinstance(paths, list) or not 1 <= len(paths) <= 5 or len(config['remotes'])+len(paths) > 64:
-        raise ValueError('Choose between one and five protocol paths')
+    if not isinstance(paths, list) or not 1 <= len(paths) <= len(CATALOG) or len(config['remotes'])+len(paths) > 64:
+        raise ValueError('Choose at least one supported protocol path')
     name = label(data['name'])
     address, token = server_credentials(config, data)
     planned, ports, protocols, callbacks = [], set(), set(), set()
@@ -136,13 +142,14 @@ def quick_add(config, data):
         ports.add(port)
         path = {'protocol': protocol, 'port': port, 'exit_id': str(item['exit_id']),
                 'name': label(item.get('name') or name[:77-len(protocol)]+' / '+protocol)}
-        if protocol in ('rathole', 'frp', 'backpack'):
+        if protocol in ('backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
             import backpack_transport as bp
             callback = bp.callback(item.get('callback', ''), config.get('allow_private', False))
             _, callback_port = m.ssh_transport.endpoint(callback)
             if callback_port in callbacks:
                 raise ValueError('Each reverse protocol needs a different TCP callback port')
             free_port(preferred=callback_port)
+            if protocol in ('frp-quic', 'frp-kcp'): free_port('udp', preferred=callback_port)
             callbacks.add(callback_port)
             path['callback'] = callback
             if protocol == 'backpack':
@@ -158,7 +165,7 @@ def quick_add(config, data):
             options = {'callback': path['callback']} if 'callback' in path else None
             remote = m.ssh_transport.connect(address, token, secrets.token_hex(6), protocol,
                         backpack={**options, 'mode': path['mode']} if protocol == 'backpack' else None,
-                        reverse=options if protocol in ('rathole', 'frp') else None)
+                        reverse=options if protocol in ('rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp') else None)
             created.append(remote['id'])
             progress('verify')
             info = m.inventory(remote)
@@ -254,6 +261,42 @@ def execute(action, data):
                         'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping', 'edit_mapping', 'check_remote', 'backpack_info'}
         if action in iran_actions and config['role'] != 'iran':
             raise ValueError('This action is available on the Iran gateway only')
+        if action == 'bulk_paths':
+            if config['role'] != 'iran': raise ValueError('Iran gateway required')
+            operation, targets = data.get('operation'), data.get('targets')
+            if not isinstance(targets, list) or not 1 <= len(targets) <= 64 or any(not isinstance(v, str) for v in targets) or len(set(targets)) != len(targets):
+                raise ValueError('Select 1..64 distinct entries')
+            if operation not in ('check', 'remove_remote', 'remove_mapping'):
+                raise ValueError('Unknown bulk operation')
+            rows = config['mappings'] if operation == 'remove_mapping' else config['remotes']
+            key = 'listen' if operation == 'remove_mapping' else 'id'
+            selected = [row for row in rows if row[key] in targets]
+            if len(selected) != len(targets): raise ValueError('Selection changed; refresh the page')
+            results = []
+            if operation == 'check':
+                progress('verify')
+                for row in selected:
+                    try:
+                        started = time.monotonic()
+                        m.inventory(dict(row, timeout=5, lightweight=True))
+                        results.append({'name': row['name'], 'ok': True, 'ms': round((time.monotonic()-started)*1000, 1)})
+                    except Exception:
+                        results.append({'name': row['name'], 'ok': False, 'error': 'Authenticated API unavailable'})
+            else:
+                progress('save')
+                if operation == 'remove_remote':
+                    config['remotes'] = [r for r in rows if r['id'] not in targets]
+                    config['mappings'] = [r for r in config['mappings'] if r['remote_id'] not in targets]
+                else:
+                    config['mappings'] = [r for r in rows if r['listen'] not in targets]
+                m.save(config)
+                for row in selected:
+                    try:
+                        if operation == 'remove_remote' and row.get('endpoint'): m.ssh_transport.remove(row['id'])
+                        results.append({'name': row['name'], 'ok': True})
+                    except Exception:
+                        results.append({'name': row['name'], 'ok': False, 'error': 'Configuration removed; service cleanup needs repair'})
+            return {'message': 'Group operation completed', 'results': results, 'degraded': any(not r['ok'] for r in results)}
         if action == 'inspect_server':
             return inspect_server(config, data)
         if action == 'quick_add':
@@ -338,7 +381,7 @@ def execute(action, data):
             protocol = data['protocol']
             if protocol not in [p['id'] for p in CATALOG] or not remote.get('endpoint'):
                 raise ValueError('Re-enroll legacy TLS connections with main IP and API key')
-            if protocol in ('rathole', 'frp') and remote.get('transport') == protocol:
+            if protocol in ('rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp') and remote.get('transport') == protocol:
                 import reverse_transport as rt
                 value = data.get('reverse') or remote['reverse']
                 settings = {'callback': rt.bp.callback(value['callback'], config.get('allow_private', False))}
@@ -393,7 +436,7 @@ def execute(action, data):
                 config['remotes'].remove(remote)
                 config['mappings'] = [item for item in config['mappings'] if item['remote_id'] != remote['id']]
             m.save(config)
-            if action == 'remove_remote' and remote.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp'):
+            if action == 'remove_remote' and remote.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
                 m.ssh_transport.remove(remote['id'])
         elif action == 'add_mapping':
             local_port = socks_port(config, data['port'])
@@ -479,7 +522,7 @@ def execute(action, data):
             progress('services')
             units = [m.SERVICE]
             units += [p.name for pattern in ('poolbridge-link-*.service', 'poolbridge-hedioum-*.service',
-                      'poolbridge-ssh*.service', 'poolbridge-backpack-*.service', 'poolbridge-rathole-*.service', 'poolbridge-frp-*.service') for p in m.ssh_transport.UNITS.glob(pattern)]
+                      'poolbridge-ssh*.service', 'poolbridge-backpack-*.service', 'poolbridge-rathole-*.service', 'poolbridge-frp-*.service', 'poolbridge-chisel-*.service') for p in m.ssh_transport.UNITS.glob(pattern)]
             m.run('systemctl', 'reset-failed', *sorted(set(units)))
             template = (m.SOURCE / 'scripts' / 'poolbridge.service').read_text()
             m.ssh_transport.write(m.ssh_transport.UNITS / m.SERVICE, template, 0o644)
@@ -507,7 +550,7 @@ def execute(action, data):
                     if remote.get('transport') == 'backpack':
                         import backpack_transport as bp
                         bp.sync_foreign(remote)
-                    if remote.get('transport') in ('rathole', 'frp'):
+                    if remote.get('transport') in ('rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
                         import reverse_transport as rt
                         rt.sync_foreign(remote)
                     m.inventory(dict(remote, timeout=5))
@@ -523,7 +566,7 @@ def execute(action, data):
                 if remote.get('transport') == 'backpack':
                     import backpack_transport as bp
                     bp.sync_foreign(remote)
-                if remote.get('transport') in ('rathole', 'frp'):
+                if remote.get('transport') in ('rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
                     import reverse_transport as rt
                     rt.sync_foreign(remote)
             m.run('systemctl', 'reset-failed', m.SERVICE)

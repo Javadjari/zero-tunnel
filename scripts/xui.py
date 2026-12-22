@@ -338,7 +338,7 @@ def mutate(config, data, client, value, remove=False):
         inbound = next((r for r in rows if str(r['id']) == str(data.get('inbound_id'))), None)
         if not inbound or not inbound.get('enable') or inbound.get('nodeId') or not inbound.get('tag'):
             raise ValueError('Choose an enabled, local 3x-ui inbound with a tag')
-        if inbound.get('protocol') not in SUPPORTED:
+        if inbound.get('protocol') not in SUPPORTED and not (mode == 'inbound' and inbound.get('protocol') == 'wireguard'):
             raise ValueError('This version supports VLESS, VMess and Trojan inbounds')
         email = str(data.get('email', '')).strip()
         if mode != 'inbound':

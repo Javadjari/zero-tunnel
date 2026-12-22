@@ -113,7 +113,7 @@ mkdir -p /usr/local/lib
 mkdir -p "$TEMP/previous.units"
 [[ ! -f "$CONFIG" ]] || cp -a "$CONFIG" "$TEMP/previous.config"
 shopt -s nullglob
-owned_units=(/etc/systemd/system/poolbridge-link-*.service /etc/systemd/system/poolbridge-hedioum-*.service /etc/systemd/system/poolbridge-backpack-*.service /etc/systemd/system/poolbridge-rathole-*.service /etc/systemd/system/poolbridge-frp-*.service /etc/systemd/system/poolbridge-hysteria*.service /etc/systemd/system/poolbridge-ssh*.service)
+owned_units=(/etc/systemd/system/poolbridge-link-*.service /etc/systemd/system/poolbridge-hedioum-*.service /etc/systemd/system/poolbridge-backpack-*.service /etc/systemd/system/poolbridge-rathole-*.service /etc/systemd/system/poolbridge-frp-*.service /etc/systemd/system/poolbridge-chisel-*.service /etc/systemd/system/poolbridge-hysteria*.service /etc/systemd/system/poolbridge-ssh*.service)
 for unit_path in "${owned_units[@]}"; do
     [[ -f "$unit_path" ]] || continue
     cp -a "$unit_path" "$TEMP/previous.units/"
@@ -125,7 +125,7 @@ rollback() {
     echo 'Installation failed; restoring previous version.' >&2
     systemctl stop poolbridge.service || true
     systemctl stop poolbridge-panel.service || true
-    for unit_path in /etc/systemd/system/poolbridge-link-*.service /etc/systemd/system/poolbridge-hedioum-*.service /etc/systemd/system/poolbridge-backpack-*.service /etc/systemd/system/poolbridge-rathole-*.service /etc/systemd/system/poolbridge-frp-*.service /etc/systemd/system/poolbridge-hysteria*.service /etc/systemd/system/poolbridge-ssh*.service; do
+    for unit_path in /etc/systemd/system/poolbridge-link-*.service /etc/systemd/system/poolbridge-hedioum-*.service /etc/systemd/system/poolbridge-backpack-*.service /etc/systemd/system/poolbridge-rathole-*.service /etc/systemd/system/poolbridge-frp-*.service /etc/systemd/system/poolbridge-chisel-*.service /etc/systemd/system/poolbridge-hysteria*.service /etc/systemd/system/poolbridge-ssh*.service; do
         [[ -f "$unit_path" ]] || continue
         systemctl disable --now "$(basename "$unit_path")" || true
         rm -f -- "$unit_path"
@@ -167,6 +167,9 @@ install -m 0644 "$TEMP/service" "$SERVICE"
 python3 -c 'import sys; sys.path.insert(0, "/usr/local/lib/poolbridge"); import resource_budget; print(resource_budget.slice_text(), end="")' > /etc/systemd/system/poolbridge.slice
 chmod 0644 /etc/systemd/system/poolbridge.slice
 install -m 0755 "$TEMP/launcher" /usr/local/bin/poolbridge
+if [[ ! -e /usr/local/bin/zero-tunnel && ! -L /usr/local/bin/zero-tunnel ]]; then
+    ln -s /usr/local/bin/poolbridge /usr/local/bin/zero-tunnel
+fi
 systemctl daemon-reload
 if [[ -f "$CONFIG" ]]; then
     systemctl enable poolbridge.service
@@ -179,5 +182,5 @@ fi
 python3 "$ROOT/panel.py" install
 rm -f -- "$ROOT/hysteria_transport.py" "$ROOT/hysteria"
 trap - ERR
-echo "PoolBridge $VERSION installed. Manage with: sudo poolbridge"
+echo "Zero Tunnel $VERSION installed. Manage with: sudo zero-tunnel"
 if ((!UPDATE && !NO_SETUP)) && [[ ! -f "$CONFIG" ]]; then /usr/local/bin/poolbridge setup; fi

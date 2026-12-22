@@ -1,25 +1,25 @@
 <div align="center">
 
-# PoolBridge
+# Zero Tunnel
 ### یک پنل؛ کنترل دو سمت تونل
 
-**SSH · Rathole · FRP · Hedioum · BackPack**
+**SSH · Rathole · FRP · Hedioum · BackPack · Chisel**
 
-`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `v0.10.1`
+`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `v0.11.0`
 
-[نصب](#نصب) · [راه‌اندازی BackPack](docs/BACKPACK.md) · [پنل](docs/PANEL.md) · [تست‌ها](https://github.com/Javadjari/poolbridge/actions)
+[نصب](#نصب) · [راه‌اندازی BackPack](docs/BACKPACK.md) · [پنل](docs/PANEL.md) · [تست‌ها](https://github.com/Javadjari/zero-tunnel/actions)
 
 </div>
 
 ---
 
-PoolBridge روی ایران، پورت SOCKS5 محلی می‌سازد و هر پورت را به یک IP خروجی نام‌گذاری‌شده در خارج وصل می‌کند. مدیریت تونل، انتخاب موتور، مشاهدهٔ وضعیت و بازسازی BackPack دو سمت از پنل ایران انجام می‌شود؛ نصب اولیه و اولین ارتقای PoolBridge روی هر دو سرور لازم است.
+Zero Tunnel روی ایران، پورت SOCKS5 محلی می‌سازد و هر پورت را به یک IP خروجی نام‌گذاری‌شده در خارج وصل می‌کند. مدیریت تونل، انتخاب موتور، مشاهدهٔ وضعیت و بازسازی BackPack دو سمت از پنل ایران انجام می‌شود؛ نصب اولیه و اولین ارتقای Zero Tunnel روی هر دو سرور لازم است.
 
 > **نسخهٔ ۰.۸ — یک خارج، چند مسیر مستقل**
 > Rathole و FRP به موتورهای مستقل اضافه شده‌اند. با «+ مسیر دیگر»، بدون واردکردن دوبارهٔ کلید به همان خارج وصل شو؛ برای هر مسیر SOCKS جدا بساز و پروتکل، IP خروجی و پورت را کنار هم ببین. سقف حافظهٔ کل گروه کمترِ ۵۰۰ مگابایت و ۴۵٪ رم میزبان است.
 
 > **۰.۸.۱ — ورود ماندگار و SSL برای IP**
-> گزینهٔ «مرا به خاطر بسپار» با نشست ۳۰روزهٔ قابل‌لغو؛ دریافت گواهی معتبر IP از تنظیمات پنل یا `sudo poolbridge panel ssl`، همراه تمدید خودکار. [پیش‌نیاز TCP 80 و راهنما](docs/PANEL.md#ssl-معتبر-برای-ip-بدون-دامنه)
+> گزینهٔ «مرا به خاطر بسپار» با نشست ۳۰روزهٔ قابل‌لغو؛ دریافت گواهی معتبر IP از تنظیمات پنل یا `sudo zero-tunnel panel ssl`، همراه تمدید خودکار. [پیش‌نیاز TCP 80 و راهنما](docs/PANEL.md#ssl-معتبر-برای-ip-بدون-دامنه)
 
 > **۰.۹ — پنل متناسب با نقش، اتصال سریع، مانیتورینگ**
 > تم و منوی جدا برای ایران و خارج؛ انتخاب چند پروتکل و ساخت SOCKS در یک پاپ‌آپ، پورت قابل‌ویرایش، کنترل تکراری‌بودن پورت و نمودارهای واقعی تا ۲۴ ساعت. [راهنما](docs/PANEL.md)
@@ -43,9 +43,9 @@ PoolBridge روی ایران، پورت SOCKS5 محلی می‌سازد و هر 
 سرور خارج ── اتصال به مقصد با IP خروجی انتخاب‌شده
 ```
 
-پروکسی کاربران **SOCKS5 CONNECT / TCP** است. تنظیمات پنل 3x-ui دست‌کاری نمی‌شوند؛ outbound مناسب را از PoolBridge می‌گیری و در پنل خودت ادغام می‌کنی.
+پروکسی کاربران **SOCKS5 CONNECT و UDP ASSOCIATE** است؛ UDP در مسیرهای TCP با فریم‌بندی منتقل می‌شود. هدیوم برای UDP از مسیر SSH کنترل استفاده می‌کند. تنظیمات پنل 3x-ui دست‌کاری نمی‌شوند؛ outbound مناسب را از Zero Tunnel می‌گیری و در پنل خودت ادغام می‌کنی.
 
-## پنج موتور، چند مسیر برای هر خارج
+## موتورهای اتصال
 
 | موتور | انتقال داده | کاربرد در این نسخه |
 |---|---|---|
@@ -53,19 +53,23 @@ PoolBridge روی ایران، پورت SOCKS5 محلی می‌سازد و هر 
 | **Rathole** | TLS پین‌شده داخل reverse TCP / Noise | موتور رسمی Rust با هویت Noise خودکار و مدیریت از ایران |
 | **FRP** | TLS پین‌شده داخل reverse TCP / TLS Mux | گواهی خودکار، اعتبارسنجی TLS و pool کوچک؛ بدون پنل اضافی |
 | **BackPack** | TLS پین‌شده داخل reverse TCP یا TCPMux | موتور رسمی مستقل؛ تنظیم دو سمت و تغییر حالت از ایران |
+| **FRP TCP / WebSocket** | TLS روی TCP | قالب‌های بدون Mux و WebSocket |
+| **Chisel WSS** | WebSocket روی TLS | موتور معکوس مستقل |
+| **FRP QUIC / KCP** | UDP | نیازمند TCP و UDP callback در ایران |
 | **Hedioum** | native TLS/SSH mimic و Yamux | ساخت کم‌مصرف با پنجرهٔ ۱ MiB و فقط خروجی‌های دارای نگاشت |
 
 سرعت و پایداری به مسیر واقعی بستگی دارند. موتور BackPack این نسخه به **TCP و TCPMux** محدود است؛ WSS، UDP، L3، spoofing و پنل داخلی آن فعال نمی‌شوند. نصب مستقل BackPack یا Hedioum وارد، حذف یا تغییر داده نمی‌شود.
 
 ## نصب
 
-ابتدا **خارج** و سپس **ایران** را نصب کن. برای ریپوی خصوصی، توکن Fine-grained مربوط به همین مخزن با **Contents: Read-only** لازم است. توکن را در ورودی مخفی وارد کن:
+ابتدا **خارج** و سپس **ایران** را نصب کن. نصب عمومی بدون توکن GitHub انجام می‌شود.
 
 ```bash
-sudo apt-get update && sudo apt-get install -y python3 ca-certificates && sudo python3 -c 'import getpass,urllib.request; t=getpass.getpass("GitHub token (Contents: read): "); r=urllib.request.Request("https://api.github.com/repos/Javadjari/poolbridge/contents/bootstrap.py?ref=main",headers={"Authorization":"Bearer "+t,"Accept":"application/vnd.github.raw+json","User-Agent":"PoolBridge-installer"}); exec(compile(urllib.request.urlopen(r,timeout=60).read(),"bootstrap.py","exec"),{"__name__":"__main__","BOOTSTRAP_TOKEN":t})'
+sudo apt-get update && sudo apt-get install -y curl python3 ca-certificates
+curl -fsSL https://raw.githubusercontent.com/Javadjari/zero-tunnel/main/bootstrap.py -o /tmp/zero-tunnel-install.py && sudo python3 /tmp/zero-tunnel-install.py
 ```
 
-نصب‌کننده سورس را از GitHub می‌گیرد، پیش‌نیازها و پوشه‌ها را می‌سازد، تست‌ها را اجرا می‌کند و سرویس‌ها و پنل را نصب می‌کند. مؤلفه‌های native هنگام استفاده با SHA256 ثابت دریافت می‌شوند؛ روی VPS کامپایل نمی‌شوند. کلید فقط‌خواندنی آپدیت زیر `/etc/poolbridge/github-token` با دسترسی root ذخیره می‌شود. [جزئیات نصب خصوصی](docs/PRIVATE-GITHUB.md).
+بروزرسانی با `sudo zero-tunnel update` (فرمان قدیمی `poolbridge` همچنان معتبر است). نصب‌کننده سورس و موتورهای دارای کنترل SHA256 را دریافت می‌کند.
 
 از پوشهٔ کامل سورس هم می‌توان نصب کرد:
 
@@ -78,10 +82,10 @@ sudo bash install.sh
 نقش Foreign را انتخاب کن؛ IPهای واقعاً تخصیص‌یافته را فعال و نام‌گذاری کن. IP اصلی، پورت کنترل و API key بیست‌کاراکتری را بردار:
 
 ```bash
-sudo poolbridge key
+sudo zero-tunnel key
 ```
 
-TCP پورت کنترل را برای IP ایران در فایروال میزبان و ارائه‌دهنده باز کن. SSH اصلی سیستم تغییر نمی‌کند؛ کنترل PoolBridge یک سرویس محدود و جداست.
+TCP پورت کنترل را برای IP ایران در فایروال میزبان و ارائه‌دهنده باز کن. SSH اصلی سیستم تغییر نمی‌کند؛ کنترل Zero Tunnel یک سرویس محدود و جداست.
 
 ### ایران
 
@@ -108,8 +112,8 @@ curl --fail --max-time 30 --socks5-hostname 127.0.0.1:10801 https://api.ipify.or
 ## کنسول سبک
 
 ```bash
-sudo poolbridge panel info
-sudo poolbridge panel reset
+sudo zero-tunnel panel info
+sudo zero-tunnel panel reset
 ```
 
 نشانی HTTPS، پورت، مسیر اختصاصی و نام کاربری قابل تنظیم‌اند. رمز اولیه یک‌بار نمایش داده می‌شود. فونت **وزیر Variable** محلی و حدود ۴۱ KiB است؛ رابط CDN یا کتابخانهٔ جاوااسکریپت خارجی ندارد. فایل‌های ثابت cache می‌شوند؛ APIهای خصوصی `no-store` باقی می‌مانند.
@@ -124,7 +128,7 @@ sudo poolbridge panel reset
 
 ## رم ۱ گیگ
 
-سرویس‌های متعلق به PoolBridge زیر یک گروه systemd هستند: فشار نرم در **۳۵٪ RAM** و سقف سخت در **۴۵٪**. پردازش native هر موتور حداکثر ۱۲۸ MiB و هدف GC برابر ۶۴ MiB دارد؛ این اعداد مصرف رزروشده نیستند. ظرفیت به ترافیک، تعداد موتورهای فعال و مصرف Xray و سرویس‌های دیگر بستگی دارد.
+سرویس‌های متعلق به Zero Tunnel زیر یک گروه systemd هستند: فشار نرم در **۳۵٪ RAM** و سقف سخت در **۴۵٪**. پردازش native هر موتور حداکثر ۱۲۸ MiB و هدف GC برابر ۶۴ MiB دارد؛ این اعداد مصرف رزروشده نیستند. ظرفیت به ترافیک، تعداد موتورهای فعال و مصرف Xray و سرویس‌های دیگر بستگی دارد.
 
 ```bash
 free -h
@@ -135,17 +139,17 @@ sudo systemd-cgtop
 ## ارتقا از ۰.۶
 
 ```bash
-sudo poolbridge update
+sudo zero-tunnel update
 ```
 
 خارج و ایران را هر دو ارتقا بده. اتصال‌های Zero/Hysteria هنگام ارتقای ایران به **SSH بررسی‌شده** منتقل می‌شوند؛ نام، شناسهٔ خروجی و پورت‌های SOCKS حفظ می‌شوند. فقط پس از تأیید مسیر و ثبت تنظیمات، سرویس قدیمی جمع می‌شود. اگر ساخت جایگزین یا نصب شکست بخورد، نسخه، تنظیمات و سرویس‌های قبلی بازگردانده می‌شوند. ارتقا می‌تواند نشست‌های فعال را قطع کند.
 
-روی ایران ۱ گیگ که زیر فشار است، پیش از آپدیت حافظه آزاد کن؛ این توقف موقت فقط متعلق به PoolBridge است:
+روی ایران ۱ گیگ که زیر فشار است، پیش از آپدیت حافظه آزاد کن؛ این توقف موقت فقط متعلق به Zero Tunnel است:
 
 ```bash
 sudo systemctl stop poolbridge-panel
 sudo systemctl stop 'poolbridge-hedioum-link-*.service' 'poolbridge-backpack-server-*.service'
-sudo poolbridge update
+sudo zero-tunnel update
 ```
 
 آپدیت موفق سرویس‌های لازم را دوباره راه می‌اندازد. برای سرور خارجِ بدون دسترسی، حذف client BackPack ممکن است همان لحظه ممکن نباشد؛ اطلاعات پاک‌سازی نگه داشته می‌شود و در restore/repair بعدی دوباره تلاش می‌شود.
@@ -155,10 +159,10 @@ sudo poolbridge update
 مجموعهٔ CI روی اوبونتو ۲۲ و ۲۴، تست Go و Python، SSH تأخیردار، احراز هویت و pin، انتقال واقعی SOCKS با IP مبدأ منتخب، BackPack دو سمت، تغییر حالت، reconnect، پاک‌سازی خارج، ارتقای Zero/Hysteria، تست فشار، نصب، rollback، نصب مجدد و حذف را اجرا می‌کند. نتیجهٔ محیط CI جای اندازه‌گیری مسیر واقعی ایران/خارج را نمی‌گیرد.
 
 ```bash
-sudo poolbridge logs
+sudo zero-tunnel logs
 sudo journalctl --no-pager --full -u 'poolbridge-backpack-*' -n 100
-sudo poolbridge uninstall          # نگه‌داری تنظیمات
-sudo poolbridge uninstall --purge  # حذف کامل تنظیمات
+sudo zero-tunnel uninstall          # نگه‌داری تنظیمات
+sudo zero-tunnel uninstall --purge  # حذف کامل تنظیمات
 ```
 
 ## منبع مؤلفه‌ها
@@ -180,7 +184,7 @@ https://github.com/AminMGMT/BackPack
 Hedioum و BackPack کلیدهای جدا، سرویس‌ها/رازهای مستقل دارند. لغو کلید، listener کنترل و حامل‌های وابسته‌اش را متوقف می‌کند؛ کلید دیگر نمی‌تواند BackPack متعلق به کلید دیگر را تغییر دهد. دسترسی اصلی مدیریتی حفظ می‌شود.
 
 ```bash
-sudo poolbridge keys
+sudo zero-tunnel keys
 ```
 
 داشبورد، **پینگ ICMP مستقیم بین IP سرورها** (میانگین سه بسته، هر ۶۰ ثانیه، اتلاف بسته و زمان نمونه) را جدا از زمان پاسخ TLS/API نمایش می‌دهد. این پینگ، تأخیر کل مسیر کاربر یا تست سرعت نیست. ICMP مسدود با «بدون پاسخ» نمایش داده می‌شود و به‌تنهایی نشانهٔ خرابی تونل نیست؛ نمونه‌های قدیمی به‌عنوان پینگ تازه نمایش داده نمی‌شوند. نصب‌کننده `iputils-ping` را آماده می‌کند.
@@ -188,8 +192,8 @@ sudo poolbridge keys
 ترمینال تعاملی به‌صورت پیش‌فرض نمایش بصری فارسی با اتصال حروف و ترتیب BiDi دارد؛ JSON/pipe به‌صورت Unicode منطقی می‌ماند. برای کلاینت SSH دارای پشتیبانی RTL داخلی یا فونت ناسازگار:
 
 ```bash
-sudo poolbridge --text-mode logical
-sudo poolbridge --text-mode ascii
+sudo zero-tunnel --text-mode logical
+sudo zero-tunnel --text-mode ascii
 ```
 
 `--text-mode visual` نیز قابل انتخاب است. این تبدیل فقط روی نمایش انجام می‌شود و نام‌ها/کلیدها در تنظیمات دست‌نخورده‌اند. خروجی UTF-8 است. منوی ترمینال پیش از اجرای انتخاب، فایل تنظیمات را دوباره می‌خواند تا نام‌های ویرایش‌شده در پنل فوراً دیده شوند؛ گزینهٔ ۱۲ تغییر نام خارج و گزینهٔ ۱۳ مدیریت کلیدهاست.
@@ -209,9 +213,9 @@ sudo poolbridge --text-mode ascii
 
 موتورهای رسمی و بدون تغییر: [Rathole 0.5.0](https://github.com/rathole-org/rathole/tree/v0.5.0) و [FRP 0.72.0](https://github.com/fatedier/frp/tree/v0.72.0)، هر دو Apache-2.0. فایل نصب از GitHub رسمی با نسخه و SHA-256 ثابت دریافت و در کش خصوصی نگه‌داری می‌شود. در این نسخه Rathole با Noise و FRP با TCP/TLS و multiplexing کوچک فعال می‌شوند؛ UDP، QUIC و KCP در پنل این نسخه ارائه نمی‌شوند.
 
-ابتدا PoolBridge را روی هر دو سرور بروزرسانی کن. سپس مدیریت نصب و تعمیر هر دو سمت از ایران انجام می‌شود. برای هر مسیر معکوس، IP قابل‌دسترسی ایران و یک پورت TCP آزاد بده؛ خارج کانال داده را به ایران باز می‌کند. کنترل امن از ایران به خارج برقرار می‌ماند. پورت callback را در فایروال ایران و فایروال شرکت میزبان برای IP خارج مجاز کن. هر مسیر هم‌زمان به پورت callback مستقل نیاز دارد.
+ابتدا Zero Tunnel را روی هر دو سرور بروزرسانی کن. سپس مدیریت نصب و تعمیر هر دو سمت از ایران انجام می‌شود. برای هر مسیر معکوس، IP قابل‌دسترسی ایران و یک پورت TCP آزاد بده؛ خارج کانال داده را به ایران باز می‌کند. کنترل امن از ایران به خارج برقرار می‌ماند. پورت callback را در فایروال ایران و فایروال شرکت میزبان برای IP خارج مجاز کن. هر مسیر هم‌زمان به پورت callback مستقل نیاز دارد.
 
-کلید Noise یا گواهی TLS موتور خودکار ساخته و از کانال SSH تأییدشده به خارج منتقل می‌شود. دادهٔ PoolBridge علاوه بر رمزگذاری موتور، داخل TLS پین‌شدهٔ هسته باقی می‌ماند. موتور فقط سرویس لوکال هسته را حمل می‌کند؛ انتخاب IP خروجی و SOCKS را PoolBridge مدیریت می‌کند. نصب‌های مستقل `/etc/frp` و `/etc/rathole` دست‌کاری نمی‌شوند.
+کلید Noise یا گواهی TLS موتور خودکار ساخته و از کانال SSH تأییدشده به خارج منتقل می‌شود. دادهٔ Zero Tunnel علاوه بر رمزگذاری موتور، داخل TLS پین‌شدهٔ هسته باقی می‌ماند. موتور فقط سرویس لوکال هسته را حمل می‌کند؛ انتخاب IP خروجی و SOCKS را Zero Tunnel مدیریت می‌کند. نصب‌های مستقل `/etc/frp` و `/etc/rathole` دست‌کاری نمی‌شوند.
 
 ### بودجهٔ حافظهٔ مشترک
 

@@ -44,3 +44,7 @@ PoolBridge کاربر، outbound نوع SOCKS و قانون مربوط را ثب
 `tests/test_xui.py` قرارداد HTTP، عدم افشای کلید، پورت/شناسهٔ نامعتبر، خطای پس از ثبت واقعی، rollback، تغییر هم‌زمان، مالکیت کاربر و رد گواهی نامطابق پیش از ارسال توکن را بررسی می‌کند. `tests/xui-smoke.py` روی Linux با آرشیو رسمی 3x-ui 3.12.0 و SHA256 ثابت، DB و فرآیندهای موقت اجرا می‌شود؛ کاربر/لینک/outbound/قانون را می‌سازد و انتقال واقعی **VLESS → Xray → SOCKS** را می‌سنجد. به نصب شخصی 3x-ui یا VPS واقعی ایران دسترسی ندارد.
 
 قراردادهای مرجع: [API رسمی 3x-ui](https://github.com/MHSanaei/3x-ui/blob/v3.12.0/docs/public/openapi.json)، [قانون مسیریابی Xray](https://xtls.github.io/en/config/routing).
+
+### UDP / WireGuard
+
+از نسخه 0.11، SOCKS محلی از UDP ASSOCIATE پشتیبانی می‌کند. برای WireGuard، در صورت وجود inbound فعال محلی در 3x-ui، قانون کل inbound را به SOCKS انتخاب‌شده متصل کن. ساخت کاربر همچنان برای VLESS، VMess و Trojan است. UDP به هر مقصد روی یک سوکت متصل در خارج و با IP خروجی انتخاب‌شده منتقل می‌شود؛ مسیر TCP از فریم‌بندی استفاده می‌کند و Hedioum از اتصال SSH کنترل برای UDP استفاده می‌کند. برای ارتباط WireGuard با endpoint UDP باید کلاینت یا Xray درخواست UDP را به SOCKS منتقل کند.

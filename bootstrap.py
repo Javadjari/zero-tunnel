@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download PoolBridge from private GitHub, install it, and keep updates simple."""
+"""Download PoolBridge from GitHub, install it, and keep updates simple."""
 import argparse
 import getpass
 import io
@@ -16,7 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-DEFAULT_REPO = 'Javadjari/poolbridge'
+DEFAULT_REPO = 'Javadjari/zero-tunnel'
 TOKEN_FILE = Path('/etc/poolbridge/github-token')
 MAX_DOWNLOAD = 20 * 1024 * 1024
 MAX_EXTRACTED = 100 * 1024 * 1024
@@ -33,16 +33,16 @@ class GitHubRedirect(urllib.request.HTTPRedirectHandler):
         return redirected
 
 
-def download(repo, ref, token):
+def download(repo, ref, token=None):
     if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo):
         raise ValueError('Repository must be owner/name')
     url = f'https://api.github.com/repos/{repo}/tarball/{urllib.parse.quote(ref, safe="")}'
     request = urllib.request.Request(url, headers={
-        'Authorization': 'Bearer ' + token,
         'Accept': 'application/vnd.github+json',
         'User-Agent': 'PoolBridge-installer',
         'X-GitHub-Api-Version': '2022-11-28',
     })
+    if token: request.add_header('Authorization', 'Bearer ' + token)
     opener = urllib.request.build_opener(GitHubRedirect())
     try:
         with opener.open(request, timeout=60) as response:
@@ -138,9 +138,15 @@ def main():
     if not hasattr(os, 'geteuid') or os.geteuid() != 0:
         parser.error('Run on Ubuntu with sudo/root')
     os.umask(0o077)
-    token = read_token()
+    token = None
     print(f'Downloading {args.repo} ({args.ref}) directly from GitHub...', flush=True)
-    data = download(args.repo, args.ref, token)
+    try:
+        data = download(args.repo, args.ref)
+    except RuntimeError as error:
+        if not any(f'HTTP {code}:' in str(error) for code in (401, 403, 404)):
+            raise
+        token = read_token()
+        data = download(args.repo, args.ref, token)
     with tempfile.TemporaryDirectory(prefix='poolbridge-download-') as directory:
         source = extract_source(data, Path(directory) / 'source')
         (source / '.poolbridge-origin.json').write_text(json.dumps({
@@ -152,7 +158,7 @@ def main():
         child_env = dict(os.environ)
         child_env.pop('POOLBRIDGE_GITHUB_TOKEN', None)
         subprocess.run(command, check=True, env=child_env)
-    if not args.no_save_token:
+    if token and not args.no_save_token:
         save_token(token)
         print('Read-only GitHub token saved for updates: /etc/poolbridge/github-token (root only).')
     token = None

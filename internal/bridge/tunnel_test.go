@@ -130,7 +130,7 @@ func TestSOCKSEndToEnd(t *testing.T) {
 		t.Fatalf("bad payload %q %v", payload, err)
 	}
 }
-func TestSOCKSRejectsUDPAndAuthentication(t *testing.T) {
+func TestSOCKSRejectsBindAndAuthentication(t *testing.T) {
 	for _, auth := range []bool{false, true} {
 		server, client := net.Pipe()
 		go handleSOCKS(server, Remote{}, "one")
@@ -147,11 +147,11 @@ func TestSOCKSRejectsUDPAndAuthentication(t *testing.T) {
 				t.Fatal("accepted unsupported authentication")
 			}
 		} else {
-			client.Write([]byte{5, 3, 0, 1})
+			client.Write([]byte{5, 2, 0, 1})
 			reply := make([]byte, 10)
 			io.ReadFull(client, reply)
 			if reply[1] != 7 {
-				t.Fatal("UDP must be rejected explicitly")
+				t.Fatal("BIND must be rejected explicitly")
 			}
 		}
 		client.Close()

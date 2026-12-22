@@ -29,7 +29,7 @@ class ReverseEngines(unittest.TestCase):
 
     def test_native_keys_are_engine_and_link_specific(self):
         values = {rt.secret('A'*20, kind, char*12) for kind in rt.ENGINES for char in 'ab'}
-        self.assertEqual(len(values), 4)
+        self.assertEqual(len(values), 2*len(rt.ENGINES))
 
     def test_frp_binds_only_one_loopback_proxy_port_and_verifies_tls(self):
         values = {'callback': '192.0.2.1:50331', 'address': '127.0.0.1:44001', 'tls_port': 9443, 'secret': 'x'*64}

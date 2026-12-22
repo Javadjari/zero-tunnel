@@ -1,5 +1,6 @@
 """Pinned native Rathole/FRP carriers. Fixed RPC, private state, Iran-driven setup."""
 import base64
+import gzip
 import hashlib
 import hmac
 import json
@@ -18,15 +19,21 @@ import zipfile
 import ssh_transport as ssh
 import backpack_transport as bp
 
-ENGINES = ('rathole', 'frp')
-VERSIONS = {'rathole': '0.5.0', 'frp': '0.72.0'}
+FRP_MODES = {'frp': 'tcp', 'frp-tcp': 'tcp', 'frp-ws': 'websocket', 'frp-quic': 'quic', 'frp-kcp': 'kcp'}
+ENGINES = ('rathole', *FRP_MODES, 'chisel')
+UDP_ENGINES = ('frp-quic', 'frp-kcp')
+NEW_ENGINES = tuple(k for k in ENGINES if k not in ('rathole', 'frp'))
+VERSIONS = {'rathole': '0.5.0', 'frp': '0.72.1', 'chisel': '1.13.1'}
 ARCHIVES = {
     'rathole': {
         'amd64': ('rathole-x86_64-unknown-linux-gnu.zip', '3e7d0d0f365120cd3cd351d147d1a12ee960c8068b464d4dd533a3821873b80e'),
         'arm64': ('rathole-aarch64-unknown-linux-musl.zip', 'fa4a6fc63d86f8f1faa7c103a845e4715ce79a048455c0eec897b27237576564')},
     'frp': {
-        'amd64': ('frp_0.72.0_linux_amd64.tar.gz', 'daf719b32ca2778770bb92955e231a07414d754378b9af328aa2642862479804'),
-        'arm64': ('frp_0.72.0_linux_arm64.tar.gz', '02180b857480302fd934e9ddbd50fe2f73229f99062f88756abc6de9df5e95cf')}}
+        'amd64': ('frp_0.72.1_linux_amd64.tar.gz', '2cd1ea94ad059d457d52a74a5346fa7807ed196187405e834f5547df20ee4394'),
+        'arm64': ('frp_0.72.1_linux_arm64.tar.gz', '3e871c34999cc25a20078fe3ccd3e58c6bdd339abe7a07320c5431cb08f0ce2d')}}
+ARCHIVES['chisel'] = {
+    'amd64': ('chisel_1.13.1_linux_amd64.gz', '7bf37f8e577d702eecf8c479d56a8aef14f75a34e46d0c91f5072dca47be4c61'),
+    'arm64': ('chisel_1.13.1_linux_arm64.gz', '6b820301588e7ba20929d9305a687cd8a960ba6fd087dcdf4c9616d2c995bc6b')}
 ROOT = Path('/usr/local/lib/poolbridge')
 
 
@@ -37,11 +44,12 @@ def engine(value):
 
 
 def binary(kind, role):
-    return ROOT / ('rathole' if kind == 'rathole' else ('frps' if role == 'server' else 'frpc'))
+    return ROOT / (kind if kind in ('rathole', 'chisel') else ('frps' if role == 'server' else 'frpc'))
 
 
 def install(kind):
     engine(kind)
+    if kind in FRP_MODES: kind = 'frp'
     arch = {'x86_64': 'amd64', 'AMD64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
     if arch not in ARCHIVES[kind]:
         raise ValueError('Native engine requires amd64 or arm64')
@@ -51,7 +59,7 @@ def install(kind):
     ROOT.mkdir(parents=True, exist_ok=True)
     cache.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not cache.is_file() or file_hash(cache) != digest:
-        repo = 'rathole-org/rathole' if kind == 'rathole' else 'fatedier/frp'
+        repo = {'rathole':'rathole-org/rathole', 'frp':'fatedier/frp', 'chisel':'jpillora/chisel'}[kind]
         with tempfile.TemporaryDirectory(dir=cache.parent) as temp:
             archive = Path(temp)/name
             url = 'https://github.com/'+repo+'/releases/download/v'+VERSIONS[kind]+'/'+name
@@ -68,7 +76,7 @@ def install(kind):
             archive.chmod(0o600)
             os.replace(archive, cache)
     # Extract only exact, regular executable members; never archive paths.
-    names = ['rathole'] if kind == 'rathole' else ['frps', 'frpc']
+    names = [kind] if kind in ('rathole', 'chisel') else ['frps', 'frpc']
     with tempfile.TemporaryDirectory(dir=ROOT) as temp:
         if kind == 'rathole':
             with zipfile.ZipFile(cache) as archive:
@@ -76,6 +84,11 @@ def install(kind):
                     member = archive.getinfo(name)
                     if member.file_size > 80*1024*1024: raise ValueError('Executable too large')
                     (Path(temp)/name).write_bytes(archive.read(member))
+        elif kind == 'chisel':
+            with gzip.open(cache, 'rb') as archive:
+                data = archive.read(80*1024*1024+1)
+                if len(data) > 80*1024*1024: raise ValueError('Executable too large')
+                (Path(temp)/'chisel').write_bytes(data)
         else:
             with tarfile.open(cache, 'r:gz') as archive:
                 for name in names:
@@ -160,7 +173,9 @@ def config_text(kind, role, identifier, values):
         target = 'bind_addr = '+quote('127.0.0.1:'+str(local)) if role == 'server' else 'local_addr = '+quote('127.0.0.1:'+str(tls_port))
         return common+transport+key+'\n['+role+'.services.bridge]\n'+target+'\n'
     common = 'auth.method = "token"\nauth.token = '+quote(values['secret'])+'\nauth.additionalScopes = ["HeartBeats", "NewWorkConns"]\nlog.to = "console"\nlog.level = "warn"\n'
-    common += 'transport.tcpMux = true\ntransport.tcpMuxKeepaliveInterval = 20\n'
+    common += 'transport.tcpMux = '+('false' if kind == 'frp-tcp' else 'true')+'\ntransport.tcpMuxKeepaliveInterval = 20\n'
+    if role == 'server' and kind in UDP_ENGINES:
+        common += ('quicBindPort' if kind == 'frp-quic' else 'kcpBindPort')+' = '+str(port)+'\n'
     if role == 'server':
         return common+'bindAddr = '+quote('::' if ':' in host else '0.0.0.0')+'\nbindPort = '+str(port)+'''
 proxyBindAddr = "127.0.0.1"
@@ -170,7 +185,7 @@ maxPortsPerClient = 1
 '''+ 'transport.tls.certFile = '+quote(str(root/'server.crt'))+'\ntransport.tls.keyFile = '+quote(str(root/'server.key'))+'\nallowPorts = [{ single = '+str(local)+' }]\n'
     return common+'serverAddr = '+quote(host)+'\nserverPort = '+str(port)+'''
 loginFailExit = false
-transport.protocol = "tcp"
+transport.protocol = "'''+FRP_MODES[kind]+'''"
 transport.poolCount = 0
 transport.dialServerTimeout = 5
 transport.tls.enable = true
@@ -186,11 +201,24 @@ localIP = "127.0.0.1"
 def service(kind, role, identifier, values):
     install(kind)
     path = folder(kind, identifier)
-    if role == 'client' and kind == 'frp': ssh.write(path/'trusted.crt', validate_public(kind, values['public']))
+    if role == 'client' and kind in (*FRP_MODES, 'chisel'): ssh.write(path/'trusted.crt', validate_public(kind, values['public']))
     config = path/(role+'.toml')
-    ssh.write(config, config_text(kind, role, identifier, values))
+    if kind != 'chisel': ssh.write(config, config_text(kind, role, identifier, values))
     executable = str(binary(kind, role))
     arguments = ('--server ' if role == 'server' else '--client ') if kind == 'rathole' else '-c '
+    command = executable+' '+arguments+str(config)
+    environment = ''
+    if kind == 'chisel':
+        host, port = ssh.endpoint(values['callback'])
+        local = ssh.endpoint(values['address'])[1]
+        if role == 'server':
+            # Only the exact reverse loopback binding is authorized.
+            ssh.write(path/'users.json', json.dumps({'bridge:'+values['secret']: ['^R:127[.]0[.]0[.]1:'+str(local)+'$']}))
+            command = f'{executable} server --host {"::" if ":" in host else "0.0.0.0"} --port {port} --reverse --keyfile {path}/server.key --authfile {path}/users.json --tls-cert {path}/server.crt --tls-key {path}/server.key'
+        else:
+            ssh.write(path/'auth.env', 'AUTH=bridge:'+values['secret']+'\n')
+            environment = f'EnvironmentFile={path}/auth.env\n'
+            command = f'{executable} client --tls-ca {path}/trusted.crt --sni poolbridge https://{values["callback"]} R:127.0.0.1:{local}:127.0.0.1:{values["tls_port"]}'
     host, _ = ssh.endpoint(values['callback'])
     network = 'IPAddressDeny=any\nIPAddressAllow=127.0.0.1 ::1 '+host+'\n' if role == 'client' else ''
     ssh.write(ssh.UNITS/unit(kind, role, identifier), f'''[Unit]
@@ -200,11 +228,11 @@ Wants=network-online.target
 StartLimitIntervalSec=300
 StartLimitBurst=5
 [Service]
-ExecStart={executable} {arguments}{config}
+ExecStart={command}
 Restart=always
 RestartSec=5
 Environment=GOMEMLIMIT=40MiB GOMAXPROCS=2 RUST_LOG=warn
-MemoryAccounting=yes
+{environment}MemoryAccounting=yes
 MemoryHigh=72M
 MemoryMax=96M
 MemorySwapMax=0
@@ -234,7 +262,8 @@ def stop(kind, role, identifier):
         (ssh.UNITS/name).unlink(missing_ok=True)
         subprocess.run(['systemctl', 'daemon-reload'], check=True)
     # Server identity retained until SSH cleanup succeeds, for repair/rollback.
-    (folder(kind, identifier)/(role+'.toml')).unlink(missing_ok=True)
+    for name in (role+'.toml', 'auth.env' if role == 'client' else 'users.json'):
+        (folder(kind, identifier)/name).unlink(missing_ok=True)
 
 
 def link(remote):
@@ -316,7 +345,7 @@ def restore(config):
 
 def uninstall():
     for kind in ENGINES:
-        for path in list(ssh.UNITS.glob('poolbridge-'+kind+'-*.service')):
+        for path in list(ssh.UNITS.glob('poolbridge-'+kind+'-server-*.service')) + list(ssh.UNITS.glob('poolbridge-'+kind+'-client-*.service')):
             role, identifier = path.stem[len('poolbridge-'+kind+'-'):].split('-', 1)
             if role == 'server': ssh.remove(identifier, keep_keys=True)
             else: stop(kind, role, identifier)

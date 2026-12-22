@@ -209,7 +209,7 @@ def services(config):
         units += [f"poolbridge-{v['engine']}-client-{identifier}.service" for identifier,v in config.get('reverse_links', {}).items()]
     if config:
         for r in config.get('remotes', []):
-            if r.get('transport') in ('rathole', 'frp'):
+            if r.get('transport') in ('rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
                 units += [f"poolbridge-{r['transport']}-server-{r['id']}.service"]
             if r.get('transport') in ('ssh', 'hedioum', 'backpack'):
                 units += [f"poolbridge-backpack-server-{r['id']}.service" if r.get('transport') == 'backpack' else f"poolbridge-link-{r['id']}.service"]
@@ -243,7 +243,7 @@ def settings_action(data):
 
 
 def start_job(action, data):
-    allowed = {'setup', 'add_remote', 'add_path', 'create_key', 'rename_key', 'revoke_key', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
+    allowed = {'bulk_paths', 'setup', 'add_remote', 'add_path', 'create_key', 'rename_key', 'revoke_key', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
                'save_exits', 'hedioum_ports', 'key_info', 'check_remote', 'backpack_info', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings', 'panel_ssl', 'inspect_server', 'quick_add', 'edit_mapping',
                'xui_connect', 'xui_inventory', 'xui_apply', 'xui_remove', 'xui_recover', 'xui_disconnect'}
     if action not in allowed:
@@ -464,7 +464,7 @@ class Handler(BaseHTTPRequestHandler):
                 if demo:
                     return self.reply(200, {'text': 'Preview mode · no server logs'})
                 result = subprocess.run(['journalctl', '-u', 'poolbridge', '-u', 'poolbridge-ssh', '-u', 'poolbridge-link-*',
-                                         '-u', 'poolbridge-backpack-*', '-u', 'poolbridge-rathole-*', '-u', 'poolbridge-frp-*', '-u', 'poolbridge-hedioum-*', '-u', 'poolbridge-update-*', '-n', '120', '--no-pager', '-o', 'short-iso'],
+                                         '-u', 'poolbridge-backpack-*', '-u', 'poolbridge-rathole-*', '-u', 'poolbridge-frp-*', '-u', 'poolbridge-chisel-*', '-u', 'poolbridge-hedioum-*', '-u', 'poolbridge-update-*', '-n', '120', '--no-pager', '-o', 'short-iso'],
                                         capture_output=True, text=True, timeout=10)
                 return self.reply(200, {'text': result.stdout[-60000:]})
             if route == 'api/xray':
@@ -574,7 +574,7 @@ def demo_state(role="iran"):
                     'active_connections': 15, 'exits': [{'id': 'one', 'name': 'خروجی اصلی', 'ip': '192.0.2.20'}]}
                     for i,r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
-        'version': '0.10.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/', 'tls': {'kind': 'self-signed', 'renewal': None}},
+        'version': '0.11.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/', 'tls': {'kind': 'self-signed', 'renewal': None}},
         'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
     if role == 'foreign':
         result['config'] = {'role': 'foreign', 'ssh_port': 9444, 'exits': [

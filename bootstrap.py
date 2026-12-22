@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Download PoolBridge from GitHub, install it, and keep updates simple."""
+"""Download Zero Tunnel from GitHub, install it, and keep updates simple."""
 import argparse
 import getpass
 import io
@@ -39,7 +39,7 @@ def download(repo, ref, token=None):
     url = f'https://api.github.com/repos/{repo}/tarball/{urllib.parse.quote(ref, safe="")}'
     request = urllib.request.Request(url, headers={
         'Accept': 'application/vnd.github+json',
-        'User-Agent': 'PoolBridge-installer',
+        'User-Agent': 'ZeroTunnel-installer',
         'X-GitHub-Api-Version': '2022-11-28',
     })
     if token: request.add_header('Authorization', 'Bearer ' + token)
@@ -95,7 +95,7 @@ def extract_source(data, destination):
                     output.write(chunk)
             target.chmod(0o600)
     if not (destination / 'install.sh').is_file() or not (destination / 'go.mod').is_file():
-        raise ValueError('Archive does not contain PoolBridge source')
+        raise ValueError('Archive does not contain Zero Tunnel source')
     return destination
 
 

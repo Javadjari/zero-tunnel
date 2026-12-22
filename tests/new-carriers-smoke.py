@@ -61,6 +61,39 @@ try:
             removed = ops.execute('bulk_paths', {'operation':'remove_remote','targets':[identifier]})
             assert removed['results'][0]['ok']
             print(engine+': TCP, persistent UDP, source exit, bulk check/removal passed',flush=True)
+        # Repeat with four simultaneous paths and real traffic in both directions.
+        from concurrent.futures import ThreadPoolExecutor
+        import time
+        kinds = ('ssh', 'chisel', 'frp-quic', 'frp-kcp')
+        reserved, paths = set(), []
+        def unused():
+            value = ops.free_port()
+            while value in reserved: value = ops.free_port()
+            reserved.add(value)
+            return value
+        for engine in kinds:
+            path = {'protocol':engine,'port':unused(),'exit_id':'udp-exit'}
+            if engine != 'ssh': path['callback'] = '127.0.0.1:'+str(unused())
+            paths.append(path)
+        result = ops.execute('quick_add', {'name':'Concurrent carriers','address':'127.0.0.1:'+str(foreign['ssh_port']), 'token':foreign['token'],'paths':paths})
+        group = Path('/sys/fs/cgroup/poolbridge.slice')
+        before = dict(row.split() for row in (group/'memory.events').read_text().splitlines())['oom_kill']
+        deadline = time.monotonic()+45
+        peak = 0
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            while time.monotonic() < deadline:
+                tasks = [pool.submit(transfer, p['port'], '11.79.0.2', 262144) for p in paths]
+                tasks += [pool.submit(udp_transfer, p['port'], '11.79.0.2') for p in paths]
+                while not all(t.done() for t in tasks):
+                    peak = max(peak, int((group/'memory.current').read_text()))
+                    time.sleep(.1)
+                for task in tasks: task.result()
+        assert peak < int((group/'memory.max').read_text())
+        assert dict(row.split() for row in (group/'memory.events').read_text().splitlines())['oom_kill'] == before
+        ids = [p['remote_id'] for p in result['paths']]
+        assert all(row['ok'] for row in ops.execute('bulk_paths', {'operation':'check','targets':ids})['results'])
+        assert all(row['ok'] for row in ops.execute('bulk_paths', {'operation':'remove_remote','targets':ids})['results'])
+        print('Four concurrent carriers: TCP + UDP, 45 seconds, group peak bytes:', peak, flush=True)
 except BaseException:
     subprocess.run(['journalctl','-u','poolbridge-frp-*','-u','poolbridge-chisel-*','-n','80','--no-pager'])
     raise

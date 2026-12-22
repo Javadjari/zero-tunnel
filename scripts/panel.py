@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PoolBridge HTTPS console. Standard library, fixed actions, no shell endpoint."""
+"""Zero Tunnel HTTPS console. Standard library, fixed actions, no shell endpoint."""
 import argparse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -132,7 +132,7 @@ def install(port=None, path=None, username=None, reset=False):
     if reset:
         revoke_sessions()
     m.ssh_transport.write(m.ssh_transport.UNITS / UNIT, f'''[Unit]
-Description=PoolBridge HTTPS management console
+Description=Zero Tunnel HTTPS management console
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -363,7 +363,7 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'PoolBridge'
+    server_version = 'ZeroTunnel'
 
     def log_message(self, *args):
         pass
@@ -607,7 +607,7 @@ def serve(demo=False, port=8765, demo_role="iran"):
         server.tls_stamp = panel_tls.stamp()
         server.monitor = Monitor(m.ETC)
         server.monitor.start()
-    print(f"PoolBridge console listening on {settings['bind']}:{settings['port']}{settings['path']}", flush=True)
+    print(f"Zero Tunnel console listening on {settings['bind']}:{settings['port']}{settings['path']}", flush=True)
     try:
         server.serve_forever()
     finally:

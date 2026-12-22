@@ -22,11 +22,11 @@ def progress(stage):
         callback(stage)
 
 CATALOG = [
-    {'id': 'frp-tcp', 'name': 'FRP TCP', 'recommended': False, 'network': 'TCP / TLS', 'description': 'Independent TLS connections'},
-    {'id': 'frp-ws', 'name': 'FRP WebSocket', 'recommended': False, 'network': 'TCP / WS + TLS', 'description': 'Reverse WebSocket with authenticated TLS'},
-    {'id': 'chisel', 'name': 'Chisel WSS', 'recommended': False, 'network': 'TCP / WSS + SSH', 'description': 'Independent authenticated reverse WebSocket'},
-    {'id': 'frp-quic', 'name': 'FRP QUIC', 'recommended': False, 'network': 'UDP / QUIC', 'description': 'Reverse QUIC, requires UDP reachability'},
-    {'id': 'frp-kcp', 'name': 'FRP KCP', 'recommended': False, 'network': 'UDP / KCP + TLS', 'description': 'Reverse KCP, requires UDP reachability'},
+    {'id': 'frp-tcp', 'name': 'FRP TCP', 'recommended': False, 'network': 'TCP / TLS', 'description': 'جریان‌های مستقل TLS روی TCP'},
+    {'id': 'frp-ws', 'name': 'FRP WebSocket', 'recommended': False, 'network': 'TCP / WS + TLS', 'description': 'WebSocket معکوس با TLS تأییدشده'},
+    {'id': 'chisel', 'name': 'Chisel WSS', 'recommended': False, 'network': 'TCP / WSS + SSH', 'description': 'موتور مستقل معکوس با WebSocket امن'},
+    {'id': 'frp-quic', 'name': 'FRP QUIC', 'recommended': False, 'network': 'UDP / QUIC', 'description': 'QUIC معکوس؛ نیازمند دسترسی UDP'},
+    {'id': 'frp-kcp', 'name': 'FRP KCP', 'recommended': False, 'network': 'UDP / KCP + TLS', 'description': 'KCP معکوس؛ نیازمند دسترسی UDP'},
 
     {'id': 'rathole', 'name': 'Rathole', 'recommended': False, 'network': 'TCP / Noise', 'description': 'تونل معکوس مستقل با Noise و هویت پین‌شده؛ تنظیم خودکار دو سمت از ایران'},
     {'id': 'frp', 'name': 'FRP', 'recommended': False, 'network': 'TCP / TLS / Mux', 'description': 'تونل معکوس مستقل با TLS تأییدشده و یک pool کوچک؛ بدون پنل یا مانیتورینگ اضافه'},
@@ -274,14 +274,12 @@ def execute(action, data):
             if len(selected) != len(targets): raise ValueError('Selection changed; refresh the page')
             results = []
             if operation == 'check':
+                if len(selected) > 16: raise ValueError('Select up to 16 paths per diagnostic run')
                 progress('verify')
-                for row in selected:
-                    try:
-                        started = time.monotonic()
-                        m.inventory(dict(row, timeout=5, lightweight=True))
-                        results.append({'name': row['name'], 'ok': True, 'ms': round((time.monotonic()-started)*1000, 1)})
-                    except Exception:
-                        results.append({'name': row['name'], 'ok': False, 'error': 'Authenticated API unavailable'})
+                from concurrent.futures import ThreadPoolExecutor
+                from latency import route_test
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    results = list(pool.map(route_test, selected))
             else:
                 progress('save')
                 if operation == 'remove_remote':

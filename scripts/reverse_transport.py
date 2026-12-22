@@ -9,6 +9,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import socket
 import ssl
 import subprocess
 import tarfile
@@ -281,7 +282,7 @@ def sync_foreign(remote):
     ssh.control_call(ssh.ETC/'ssh'/remote['id']/'client.conf',
                      {'action': 'reverse_apply', 'engine': kind, 'id': remote['id'], **remote['reverse'],
                       'public': public, 'local_port': ssh.endpoint(remote['address'])[1]})
-    ssh.wait_ready(remote)
+    ssh.wait_ready(remote, timeout=45)
 
 
 def apply_foreign(config, request, key_id=None):
@@ -300,6 +301,15 @@ def apply_foreign(config, request, key_id=None):
              'public': validate_public(kind, request['public']), 'local_port': ops.number(request['local_port'])}
     if key_id: value['credential_id'] = key_id
     token = credentials.view(config, key_id)['token']
+    # Verify the actual reverse direction from the foreign server before
+    # starting a new TCP carrier. UDP readiness is verified by the full API probe.
+    if kind not in UDP_ENGINES:
+        callback_host, callback_port = ssh.endpoint(value['callback'])
+        try:
+            with socket.create_connection((callback_host, callback_port), timeout=5):
+                pass
+        except OSError as error:
+            raise ValueError(f'Iran callback TCP {value["callback"]} unreachable from foreign ({type(error).__name__}). Check Iran firewall/provider and callback IP.') from None
     def start_value(v):
         service(kind, 'client', identifier, dict(v, secret=secret(token, kind, identifier),
                 address='127.0.0.1:'+str(v['local_port']), tls_port=ssh.endpoint(config['listen'])[1]))

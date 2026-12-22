@@ -43,7 +43,7 @@ Zero Tunnel روی ایران، پورت SOCKS5 محلی می‌سازد و هر
 سرور خارج ── اتصال به مقصد با IP خروجی انتخاب‌شده
 ```
 
-پروکسی کاربران **SOCKS5 CONNECT و UDP ASSOCIATE** است؛ UDP در مسیرهای TCP با فریم‌بندی منتقل می‌شود. هدیوم برای UDP از مسیر SSH کنترل استفاده می‌کند. تنظیمات پنل 3x-ui دست‌کاری نمی‌شوند؛ outbound مناسب را از Zero Tunnel می‌گیری و در پنل خودت ادغام می‌کنی.
+پروکسی کاربران **SOCKS5 CONNECT و UDP ASSOCIATE** است؛ UDP در مسیرهای TCP با فریم‌بندی منتقل می‌شود. هدیوم برای UDP از مسیر SSH کنترل استفاده می‌کند. outbound را می‌توان دستی اضافه کرد یا با بخش مدیریت 3x-ui ساخت.
 
 ## موتورهای اتصال
 
@@ -211,7 +211,7 @@ sudo zero-tunnel --text-mode ascii
 
 ### Rathole و FRP
 
-موتورهای رسمی و بدون تغییر: [Rathole 0.5.0](https://github.com/rathole-org/rathole/tree/v0.5.0) و [FRP 0.72.0](https://github.com/fatedier/frp/tree/v0.72.0)، هر دو Apache-2.0. فایل نصب از GitHub رسمی با نسخه و SHA-256 ثابت دریافت و در کش خصوصی نگه‌داری می‌شود. در این نسخه Rathole با Noise و FRP با TCP/TLS و multiplexing کوچک فعال می‌شوند؛ UDP، QUIC و KCP در پنل این نسخه ارائه نمی‌شوند.
+موتورهای رسمی و بدون تغییر: [Rathole 0.5.0](https://github.com/rathole-org/rathole/tree/v0.5.0) و [FRP 0.72.1](https://github.com/fatedier/frp/tree/v0.72.1)، هر دو Apache-2.0. فایل نصب از GitHub رسمی با نسخه و SHA-256 ثابت دریافت و در کش خصوصی نگه‌داری می‌شود. Rathole با Noise و FRP با TCP/TLS، WebSocket، QUIC و KCP ارائه می‌شوند. Chisel WSS موتور مستقل دیگری است.
 
 ابتدا Zero Tunnel را روی هر دو سرور بروزرسانی کن. سپس مدیریت نصب و تعمیر هر دو سمت از ایران انجام می‌شود. برای هر مسیر معکوس، IP قابل‌دسترسی ایران و یک پورت TCP آزاد بده؛ خارج کانال داده را به ایران باز می‌کند. کنترل امن از ایران به خارج برقرار می‌ماند. پورت callback را در فایروال ایران و فایروال شرکت میزبان برای IP خارج مجاز کن. هر مسیر هم‌زمان به پورت callback مستقل نیاز دارد.
 

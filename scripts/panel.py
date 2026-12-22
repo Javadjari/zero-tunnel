@@ -586,6 +586,7 @@ def demo_state(role="iran"):
             'active_connections': 15, 'total_connections': 932, 'bytes_upload': 2.5e9, 'bytes_download': 8.6e9}}
     else:
         for index, value in enumerate(result['metrics']['remotes'].values()):
+            value['control_tcp'] = {'ok': index != 2, 'ms': 22+index*4 if index != 2 else None}
             value['ping'] = {'method': 'ICMP', 'rtt_ms': 42.357+index*11, 'loss_percent': 0, 'checked_at': now, 'samples': 3}
             value['exits'] = [{'id': 'one', 'name': 'خروجی اصلی', 'ip': '192.0.2.20'}, {'id': 'two', 'name': 'خروجی دوم', 'ip': '192.0.2.21'}]
     result['addresses'] = [{'ip': '192.0.2.1' if role != 'foreign' else '192.0.2.20', 'interface': 'eth0'}]

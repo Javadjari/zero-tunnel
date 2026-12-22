@@ -128,12 +128,7 @@ class Monitor:
             result['ping'] = cached
             # Separate the SSH control port from data-plane authentication.
             _, port = m.ssh_transport.endpoint(remote['endpoint'])
-            started = time.monotonic()
-            try:
-                with socket.create_connection((host, port), timeout=2):
-                    result['control_tcp'] = {'ok': True, 'ms': round((time.monotonic()-started)*1000, 2)}
-            except OSError as error:
-                result['control_tcp'] = {'ok': False, 'error': type(error).__name__}
+            result['control_tcp'] = latency.tcp_control(host, port)
 
         return result
 

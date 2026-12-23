@@ -17,6 +17,7 @@ jobs:
       - run: go test -race ./...
       - run: go vet ./...
       - run: python3 -m unittest discover -s tests -v
+      - run: node --test tests/test_quick_setup_web.js
       - run: bash -n install.sh
       - name: Verify real 3x-ui provisioning and routed VLESS traffic
         run: python3 tests/xui-smoke.py

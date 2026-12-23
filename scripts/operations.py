@@ -144,7 +144,10 @@ def quick_add(config, data):
                 'name': label(item.get('name') or name[:77-len(protocol)]+' / '+protocol)}
         if protocol in ('backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
             import backpack_transport as bp
-            callback = bp.callback(item.get('callback', ''), config.get('allow_private', False))
+            callback_value = item.get('callback')
+            if not isinstance(callback_value, str) or not callback_value.strip():
+                raise ValueError(f'{protocol}: enter the reachable Iran IP and callback port')
+            callback = bp.callback(callback_value, config.get('allow_private', False))
             _, callback_port = m.ssh_transport.endpoint(callback)
             if callback_port in callbacks:
                 raise ValueError('Each reverse protocol needs a different TCP callback port')

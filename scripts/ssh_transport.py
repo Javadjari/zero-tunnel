@@ -130,9 +130,14 @@ def endpoint(value):
     try:
         return str(ipaddress.ip_address(value)), 9444
     except ValueError:
-        host, port = value.rsplit(':', 1)
-        host = str(ipaddress.ip_address(host.strip('[]')))
-        port = int(port)
+        host, separator, port = value.rpartition(':')
+        if not separator or not host or not port:
+            raise ValueError('Enter an IP address or IP:port (IPv6 with port must use brackets)') from None
+        try:
+            host = str(ipaddress.ip_address(host.strip('[]')))
+            port = int(port)
+        except ValueError:
+            raise ValueError('Invalid IP address or transport port') from None
         if not 1024 <= port <= 65535:
             raise ValueError('Invalid SSH transport port')
         return host, port

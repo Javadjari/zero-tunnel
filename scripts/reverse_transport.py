@@ -262,7 +262,7 @@ def config_text(kind, role, identifier, values):
                else 'remote_public_key = '+quote(values['public']))
         target = 'bind_addr = '+quote('127.0.0.1:'+str(local)) if role == 'server' else 'local_addr = '+quote('127.0.0.1:'+str(tls_port))
         return common+transport+key+'\n['+role+'.services.bridge]\n'+target+'\n'
-    common = 'auth.method = "token"\nauth.token = '+quote(values['secret'])+'\nauth.additionalScopes = ["HeartBeats", "NewWorkConns"]\nlog.to = "console"\nlog.level = "'+('info' if kind == 'frp-ws' else 'warn')+'"\n'
+    common = 'auth.method = "token"\nauth.token = '+quote(values['secret'])+'\nauth.additionalScopes = ["HeartBeats", "NewWorkConns"]\nlog.to = "console"\nlog.level = "info"\n'
     common += 'transport.tcpMux = '+('false' if kind == 'frp-tcp' else 'true')+'\ntransport.tcpMuxKeepaliveInterval = 20\n'
     if role == 'server' and kind in UDP_ENGINES:
         common += ('quicBindPort' if kind == 'frp-quic' else 'kcpBindPort')+' = '+str(port)+'\n'
@@ -321,7 +321,7 @@ StartLimitBurst=5
 ExecStart={command}
 Restart=always
 RestartSec=5
-Environment=GOMEMLIMIT=40MiB GOMAXPROCS=2 RUST_LOG=warn
+Environment=GOMEMLIMIT=40MiB GOMAXPROCS=2 RUST_LOG=info
 {environment}MemoryAccounting=yes
 MemoryHigh=72M
 MemoryMax=96M

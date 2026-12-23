@@ -211,7 +211,7 @@ def services(config):
         for r in config.get('remotes', []):
             if r.get('transport') in ('rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
                 units += [f"poolbridge-{r['transport']}-server-{r['id']}.service"]
-            if r.get('transport') in ('ssh', 'hedioum', 'backpack'):
+            if r.get('transport') in (*m.ssh_transport.SSH_CARRIERS, 'hedioum', 'backpack'):
                 units += [f"poolbridge-backpack-server-{r['id']}.service" if r.get('transport') == 'backpack' else f"poolbridge-link-{r['id']}.service"]
                 if r.get('transport') == 'hedioum':
                     units += [f"poolbridge-hedioum-link-{r['id']}.service"]
@@ -574,7 +574,7 @@ def demo_state(role="iran"):
                     'active_connections': 15, 'exits': [{'id': 'one', 'name': 'خروجی اصلی', 'ip': '192.0.2.20'}]}
                     for i,r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
-        'version': '0.11.3', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/', 'tls': {'kind': 'self-signed', 'renewal': None}},
+        'version': '0.12.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/', 'tls': {'kind': 'self-signed', 'renewal': None}},
         'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
     if role == 'foreign':
         result['config'] = {'role': 'foreign', 'ssh_port': 9444, 'exits': [

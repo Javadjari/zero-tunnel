@@ -2,6 +2,7 @@
 # Destructive only to PoolBridge's own installation. Intended for disposable CI runners.
 set -Eeuo pipefail
 cd "$(dirname "$0")/.."
+if [[ "${1:-}" != resume ]]; then
 bash install.sh --no-setup
 /usr/local/lib/poolbridge/poolbridge-core cert -dir /etc/poolbridge
 python3 - <<'PY'
@@ -20,7 +21,11 @@ sleep 2
 systemctl is-active --quiet poolbridge
 python3 tests/ssh-smoke.py
 python3 tests/credentials-smoke.py
+fi
+if [[ "${1:-}" == prepare ]]; then exit 0; fi
+if [[ "${1:-}" != resume ]]; then
 python3 tests/new-carriers-smoke.py
+fi
 python3 tests/reverse-smoke.py
 python3 tests/backpack-smoke.py
 python3 tests/upgrade-smoke.py

@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const { test } = require('node:test');
 
 const reverse = ['backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'];
-const protocols = [...reverse, 'ssh', 'hedioum'];
+const protocols = [...reverse, 'ssh', 'ssh-async', 'ssh-paramiko', 'hedioum'];
 const script = fs.readFileSync(path.join(__dirname, '../scripts/web/console-ui.js'), 'utf8');
 
 test('quick setup submits a distinct callback for every reverse protocol', async () => {

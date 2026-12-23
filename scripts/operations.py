@@ -30,9 +30,11 @@ CATALOG = [
 
     {'id': 'rathole', 'name': 'Rathole', 'recommended': False, 'network': 'TCP / Noise', 'description': 'تونل معکوس مستقل با Noise و هویت پین‌شده؛ تنظیم خودکار دو سمت از ایران'},
     {'id': 'frp', 'name': 'FRP', 'recommended': False, 'network': 'TCP / TLS / Mux', 'description': 'تونل معکوس مستقل با TLS تأییدشده و یک pool کوچک؛ بدون پنل یا مانیتورینگ اضافه'},
-    {'id': 'backpack', 'name': 'BackPack', 'recommended': False, 'network': 'TCP', 'description': 'موتور مستقل reverse با TCP یا TCPMux؛ مدیریت دو سمت از ایران و TLS پین‌شده روی داده'},
-    {'id': 'ssh', 'name': 'SSH', 'recommended': True, 'network': 'TCP', 'description': 'اتصال استاندارد SSH با TLS پین‌شده؛ سبک و دارای اتصال مجدد خودکار'},
-    {'id': 'hedioum', 'name': 'Hedioum · Mimic Pool', 'recommended': False, 'network': 'TCP', 'description': 'موتور کم‌مصرف هدیوم با TLS یا SSH mimic و چند جریان روی اتصال مشترک'}]
+    {'id': 'backpack', 'name': 'BackPack', 'recommended': False, 'network': 'TCP / TCPMux', 'description': 'موتور مستقل reverse با TCP یا TCPMux؛ مدیریت دو سمت از ایران و TLS پین‌شده روی داده'},
+    {'id': 'ssh', 'name': 'SSH', 'recommended': True, 'network': 'TCP / SSHv2', 'description': 'اتصال استاندارد SSH با TLS پین‌شده؛ سبک و دارای اتصال مجدد خودکار'},
+    {'id': 'ssh-async', 'name': 'AsyncSSH', 'recommended': False, 'network': 'TCP / SSHv2', 'description': 'کلاینت مستقل پایتون با انتقال غیرهمزمان؛ ایران به خارج، همان پورت کنترل و کلید، بدون نیاز به UDP'},
+    {'id': 'ssh-paramiko', 'name': 'Paramiko SSH', 'recommended': False, 'network': 'TCP / SSHv2', 'description': 'کلاینت مستقل SSHv2 با کانال‌های TCP؛ ایران به خارج، همان پورت کنترل و کلید، بدون نیاز به UDP'},
+    {'id': 'hedioum', 'name': 'Hedioum · Mimic Pool', 'recommended': False, 'network': 'TCP / TLS or SSH mimic', 'description': 'موتور کم‌مصرف هدیوم با TLS یا SSH mimic و چند جریان روی اتصال مشترک'}]
 
 
 
@@ -437,7 +439,7 @@ def execute(action, data):
                 config['remotes'].remove(remote)
                 config['mappings'] = [item for item in config['mappings'] if item['remote_id'] != remote['id']]
             m.save(config)
-            if action == 'remove_remote' and remote.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
+            if action == 'remove_remote' and remote.get('transport') in m.ssh_transport.MANAGED_CARRIERS:
                 m.ssh_transport.remove(remote['id'])
         elif action == 'add_mapping':
             local_port = socks_port(config, data['port'])

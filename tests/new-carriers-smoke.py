@@ -47,18 +47,18 @@ for ip in ('11.79.0.1','11.79.0.2'):
 m.save(foreign)
 try:
     with iran_role(m):
-        for engine in ('ssh', *rt.NEW_ENGINES):
+        for engine in (*m.ssh_transport.SSH_CARRIERS, *rt.NEW_ENGINES):
             port, callback = ops.free_port(), ops.free_port()
             while callback == port: callback = ops.free_port()
             path = {'protocol':engine,'port':port,'exit_id':'udp-exit'}
-            if engine != 'ssh': path['callback'] = '127.0.0.1:'+str(callback)
+            if engine in rt.NEW_ENGINES: path['callback'] = '127.0.0.1:'+str(callback)
             result = ops.execute('quick_add', {'name':'Carrier smoke','address':'127.0.0.1:'+str(foreign['ssh_port']), 'token':foreign['token'],'paths':[path]})
             identifier = result['paths'][0]['remote_id']
             transfer(port, '11.79.0.2', 262144)
             udp_transfer(port, '11.79.0.2')
             checked = ops.execute('bulk_paths', {'operation':'check','targets':[identifier]})
             assert checked['results'][0]['ok']
-            if engine != 'ssh':
+            if engine in rt.NEW_ENGINES:
                 status = m.ssh_transport.control_call(m.ssh_transport.ETC/'ssh'/identifier/'client.conf',
                                                         {'action':'reverse_status','id':identifier})
                 assert status['state'] == 'active' and status['core_tcp'] and status['callback_tcp'], status
@@ -70,7 +70,7 @@ try:
         # Repeat with four simultaneous paths and real traffic in both directions.
         from concurrent.futures import ThreadPoolExecutor
         import time
-        kinds = ('ssh', 'chisel', 'frp-quic', 'frp-kcp')
+        kinds = (*m.ssh_transport.SSH_CARRIERS, 'frp-quic')
         reserved, paths = set(), []
         def unused():
             value = ops.free_port()
@@ -79,7 +79,7 @@ try:
             return value
         for engine in kinds:
             path = {'protocol':engine,'port':unused(),'exit_id':'udp-exit'}
-            if engine != 'ssh': path['callback'] = '127.0.0.1:'+str(unused())
+            if engine in rt.NEW_ENGINES: path['callback'] = '127.0.0.1:'+str(unused())
             paths.append(path)
         result = ops.execute('quick_add', {'name':'Concurrent carriers','address':'127.0.0.1:'+str(foreign['ssh_port']), 'token':foreign['token'],'paths':paths})
         group = Path('/sys/fs/cgroup/poolbridge.slice')

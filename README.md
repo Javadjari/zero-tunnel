@@ -3,9 +3,9 @@
 # Zero Tunnel
 ### یک پنل؛ کنترل دو سمت تونل
 
-**SSH · Rathole · FRP · Hedioum · BackPack · Chisel**
+**SSH · AsyncSSH · Paramiko · Rathole · FRP · Hedioum · BackPack · Chisel**
 
-`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `v0.11.3`
+`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `v0.12.0`
 
 [نصب](#نصب) · [راه‌اندازی BackPack](docs/BACKPACK.md) · [پنل](docs/PANEL.md) · [تست‌ها](https://github.com/Javadjari/zero-tunnel/actions)
 
@@ -50,6 +50,8 @@ Zero Tunnel روی ایران، پورت SOCKS5 محلی می‌سازد و هر
 | موتور | انتقال داده | کاربرد در این نسخه |
 |---|---|---|
 | **SSH · پیشنهادی** | TLS پین‌شده داخل OpenSSH | اتصال استاندارد و سبک؛ انتظار محدود برای آماده‌شدن واقعی forward |
+| **AsyncSSH** | TCP / SSHv2 | کلاینت غیرهمزمان، همان IP و پورت کنترل خارج، کلید SSH و گواهی پین‌شده |
+| **Paramiko SSH** | TCP / SSHv2 | کلاینت مستقل با حداکثر ۳۲ کانال هم‌زمان در هر مسیر، همان پورت کنترل خارج |
 | **Rathole** | TLS پین‌شده داخل reverse TCP / Noise | موتور رسمی Rust با هویت Noise خودکار و مدیریت از ایران |
 | **FRP** | TLS پین‌شده داخل reverse TCP / TLS Mux | گواهی خودکار، اعتبارسنجی TLS و pool کوچک؛ بدون پنل اضافی |
 | **BackPack** | TLS پین‌شده داخل reverse TCP یا TCPMux | موتور رسمی مستقل؛ تنظیم دو سمت و تغییر حالت از ایران |
@@ -59,6 +61,8 @@ Zero Tunnel روی ایران، پورت SOCKS5 محلی می‌سازد و هر
 | **Hedioum** | native TLS/SSH mimic و Yamux | ساخت کم‌مصرف با پنجرهٔ ۱ MiB و فقط خروجی‌های دارای نگاشت |
 
 سرعت و پایداری به مسیر واقعی بستگی دارند. موتور BackPack این نسخه به **TCP و TCPMux** محدود است؛ WSS، UDP، L3، spoofing و پنل داخلی آن فعال نمی‌شوند. نصب مستقل BackPack یا Hedioum وارد، حذف یا تغییر داده نمی‌شود.
+
+دو مسیر مستقیم [AsyncSSH](https://github.com/ronf/asyncssh) و [Paramiko](https://github.com/paramiko/paramiko) هر دو از SSHv2 روی TCP استفاده می‌کنند. فقط هنگام انتخاب موتور، بستهٔ مربوطه از مخزن رسمی Ubuntu روی ایران نصب می‌شود. در خارج از سرویس محدود SSH موجود استفاده می‌شود و پورت callback اضافه لازم نیست. UDP کاربران از SOCKS5 روی TCP منتقل می‌شود. سقف مشترک حافظه و بازسازی خودکار سرویس‌ها برقرار است.
 
 ## نصب
 

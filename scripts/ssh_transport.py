@@ -7,11 +7,14 @@ import shutil
 import socket
 import subprocess
 import time
+import ssh_client_engines as library_ssh
 
 ETC = Path('/etc/poolbridge')
 UNITS = Path('/etc/systemd/system')
 CORE = '/usr/local/lib/poolbridge/poolbridge-core'
 SERVER = 'poolbridge-ssh.service'
+SSH_CARRIERS = ('ssh', *library_ssh.ENGINES)
+MANAGED_CARRIERS = (*SSH_CARRIERS, 'hedioum', 'backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp')
 
 
 def command(*args, **kwargs):
@@ -177,7 +180,7 @@ ConnectionAttempts 1
 
 
 def connect(address, token, identifier, protocol='ssh', backpack=None, reverse=None):
-    if protocol not in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
+    if protocol not in MANAGED_CARRIERS:
         raise ValueError('Choose a supported carrier')
     import resource_budget
     resource_budget.admit()
@@ -209,7 +212,7 @@ def connect(address, token, identifier, protocol='ssh', backpack=None, reverse=N
             raise ValueError('Update the foreign server to PoolBridge 0.5 first: sudo poolbridge update')
         if metadata.get('control_version') == 1 and protocol not in ('backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
             ops.progress('foreign_setup')
-            metadata = control_request(cfg, protocol)
+            metadata = control_request(cfg, 'ssh' if protocol in SSH_CARRIERS else protocol)
         elif protocol == 'hedioum':
             raise ValueError('Update the foreign server first: sudo poolbridge update')
         tls_port = int(metadata['tls_port'])
@@ -304,13 +307,25 @@ def link(remote, channel=0):
     if not 1 <= local <= 65535 or not 1 <= target <= 65535:
         raise ValueError('Invalid forwarding ports')
     unit = f'poolbridge-link-{identifier}' + (f'-{channel}' if channel else '') + '.service'
+    folder = ETC / 'ssh' / identifier
+    protocol = remote.get('transport', 'ssh')
+    limits = ''
+    if protocol in library_ssh.ENGINES:
+        library_ssh.ensure_dependency(protocol)
+        config = folder/'library-forward.json'
+        write(config, json.dumps(library_ssh.configuration(remote, folder)))
+        command_line = f'/usr/bin/python3 /usr/local/lib/poolbridge/ssh_client_engines.py {config}'
+        host, _ = endpoint(remote['endpoint'])
+        limits = f'MemoryHigh=72M\nMemoryMax=96M\nMemorySwapMax=0\nTasksMax=128\nIPAddressDeny=any\nIPAddressAllow=127.0.0.1 ::1 {host}\nLogRateLimitIntervalSec=30s\nLogRateLimitBurst=100\n'
+    else:
+        command_line = f'/usr/bin/ssh -NT -F {folder / "client.conf"} -L 127.0.0.1:{local}:127.0.0.1:{target} poolbridge'
     write(UNITS / unit, f'''[Unit]
 Description=PoolBridge persistent SSH connection {identifier} channel {channel}
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
 [Service]
-ExecStart=/usr/bin/ssh -NT -F {ETC / 'ssh' / identifier / 'client.conf'} -L 127.0.0.1:{local}:127.0.0.1:{target} poolbridge
+ExecStart={command_line}
 Restart=always
 RestartSec=3
 NoNewPrivileges=true
@@ -318,7 +333,7 @@ ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 UMask=0077
-Slice=poolbridge.slice
+{limits}Slice=poolbridge.slice
 [Install]
 WantedBy=multi-user.target
 ''', 0o644)
@@ -384,7 +399,7 @@ def restore(config):
             server(profile)
         hd.server(config)
     for remote in config.get('remotes', []):
-        if remote.get('endpoint') and remote.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
+        if remote.get('endpoint') and remote.get('transport') in MANAGED_CARRIERS:
             host, port = endpoint(remote['endpoint'])
             client_files(ETC / 'ssh' / remote_id(remote['id']), host, port, material(remote['token']))
             if remote.get('transport') not in ('backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'): link(remote)

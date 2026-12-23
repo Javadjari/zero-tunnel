@@ -144,7 +144,7 @@ func foreignHandler(c Config) http.Handler {
 			}{c.Exits, atomic.LoadInt64(&active), atomic.LoadInt64(&total), atomic.LoadInt64(&uploaded), atomic.LoadInt64(&downloaded)})
 			return
 		}
-		if r.Method != "CONNECT" || r.URL.Path != "/v1/tunnel" {
+		if r.Method != "CONNECT" || (r.URL.Path != "/v1/tunnel" && r.URL.Path != "/v1/udp") {
 			http.NotFound(w, r)
 			return
 		}
@@ -161,7 +161,12 @@ func foreignHandler(c Config) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 		defer cancel()
-		dest, err := dialDestination(ctx, r.Header.Get("X-Target"), source, c.AllowPrivate)
+		network := "tcp"
+		if r.URL.Path == "/v1/udp" {
+            select { case udpForeignSessions <- struct{}{}: defer func(){ <-udpForeignSessions }(); default: http.Error(w, "UDP capacity reached", 503); return }
+            network = "udp"
+        }
+		dest, err := dialDestinationNetwork(ctx, r.Header.Get("X-Target"), source, c.AllowPrivate, network)
 		if err != nil {
 			http.Error(w, "destination connection failed", 502)
 			return
@@ -187,7 +192,9 @@ func foreignHandler(c Config) http.Handler {
 		atomic.AddInt64(&active, 1)
 		atomic.AddInt64(&total, 1)
 		defer atomic.AddInt64(&active, -1)
-		relay(&measuredConn{Conn: &bufferedConn{conn, rw.Reader}, up: &uploaded, down: &downloaded}, dest)
+		measured := &measuredConn{Conn: &bufferedConn{conn, rw.Reader}, up: &uploaded, down: &downloaded}
+		if network == "udp" { relayDatagrams(measured, dest); return }
+		relay(measured, dest)
 	})
 }
 
@@ -205,6 +212,10 @@ func blockedIP(ip net.IP) bool {
 	return false
 }
 func dialDestination(ctx context.Context, target string, source net.IP, allowPrivate bool) (net.Conn, error) {
+	return dialDestinationNetwork(ctx, target, source, allowPrivate, "tcp")
+}
+
+func dialDestinationNetwork(ctx context.Context, target string, source net.IP, allowPrivate bool, network string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(target)
 	if err != nil {
 		return nil, err
@@ -224,7 +235,8 @@ func dialDestination(ctx context.Context, target string, source net.IP, allowPri
 			continue
 		}
 		dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: source}, Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
-		conn, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), port))
+		if network == "udp" { dialer.LocalAddr = &net.UDPAddr{IP: source} }
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
 		if err == nil {
 			return conn, nil
 		}
@@ -241,6 +253,10 @@ func openTunnel(remote Remote, exit, target string) (net.Conn, error) {
 }
 
 func openSingleTunnel(remote Remote, exit, target string, timeout time.Duration) (net.Conn, error) {
+	return openTunnelPath(remote, exit, target, timeout, "/v1/tunnel")
+}
+
+func openTunnelPath(remote Remote, exit, target string, timeout time.Duration, path string) (net.Conn, error) {
 	dialer := &net.Dialer{Timeout: timeout, KeepAlive: 30 * time.Second}
 	conn, err := tls.DialWithDialer(dialer, "tcp", remote.Address, PinnedTLS(remote.Fingerprint))
 	if err != nil {
@@ -256,7 +272,7 @@ func openSingleTunnel(remote Remote, exit, target string, timeout time.Duration)
 	// (which may legitimately take up to 15 seconds).
 	conn.SetDeadline(time.Now().Add(20 * time.Second))
 	// Origin-form CONNECT is private to this protocol; destination stays in a validated header.
-	req, err := http.NewRequest("CONNECT", "https://"+remote.Address+"/v1/tunnel", nil)
+	req, err := http.NewRequest("CONNECT", "https://"+remote.Address+path, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -264,7 +280,7 @@ func openSingleTunnel(remote Remote, exit, target string, timeout time.Duration)
 	req.Header.Set("X-Exit-ID", exit)
 	req.Header.Set("X-Target", target)
 	// Request.Write uses authority-form for CONNECT, so write the private endpoint explicitly.
-	if _, err = fmt.Fprintf(conn, "CONNECT /v1/tunnel HTTP/1.1\r\nHost: %s\r\n", remote.Address); err != nil {
+	if _, err = fmt.Fprintf(conn, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n", path, remote.Address); err != nil {
 		return nil, err
 	}
 	if err = req.Header.Write(conn); err != nil {
@@ -339,7 +355,7 @@ func handleSOCKS(conn net.Conn, remote Remote, exit string) {
 		socksReply(conn, 1)
 		return
 	}
-	if req[1] != 1 {
+	if req[1] != 1 && req[1] != 3 {
 		socksReply(conn, 7)
 		return
 	}
@@ -375,6 +391,10 @@ func handleSOCKS(conn net.Conn, remote Remote, exit string) {
 	}
 	port := make([]byte, 2)
 	if _, err := io.ReadFull(conn, port); err != nil {
+		return
+	}
+	if req[1] == 3 {
+		serveUDPAssociation(conn, remote, exit, host, int(port[0])<<8|int(port[1]))
 		return
 	}
 	target := net.JoinHostPort(host, fmt.Sprint(int(port[0])<<8|int(port[1])))

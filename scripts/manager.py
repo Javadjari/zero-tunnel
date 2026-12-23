@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PoolBridge management. Python 3.10+, standard library only."""
+"""Zero Tunnel management. Python 3.10+, standard library only."""
 import argparse
 import base64
 import copy
@@ -308,12 +308,13 @@ def add_remote(config):
             # Validate before prompting for the secret.
             ssh_transport.endpoint(address or '')
             token = getpass.getpass('API key / کلید ۲۰ کاراکتری: ').strip()
-            print('1) SSH (recommended)\n2) Hedioum / native pool (TLS or SSH)\n3) BackPack / reverse TCPMux\n4) Rathole / Noise\n5) FRP / TLS Mux')
-            protocol = {'1': 'ssh', '2': 'hedioum', '3': 'backpack', '4': 'rathole', '5': 'frp'}.get(ask('Transport', '1'))
+            choices = ['ssh','hedioum','backpack','rathole','frp','frp-tcp','frp-ws','chisel','frp-quic','frp-kcp']
+            for i, choice in enumerate(choices, 1): print(f'{i}) {choice}')
+            protocol = {str(i): choice for i, choice in enumerate(choices, 1)}.get(ask('Transport', '1'))
             if not protocol:
-                raise ValueError('Select 1..5')
+                raise ValueError('Select a listed transport')
             backpack = {'callback': ask('Reachable Iran IP:TCP-port'), 'mode': ask('BackPack mode tcp/tcpmux', 'tcpmux')} if protocol == 'backpack' else None
-            reverse = {'callback': ask('Reachable Iran IP:TCP-port')} if protocol in ('rathole', 'frp') else None
+            reverse = {'callback': ask('Reachable Iran IP:TCP-port')} if protocol in ('rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp') else None
             remote = ssh_transport.connect(address, token, secrets.token_hex(6), protocol, backpack=backpack, reverse=reverse)
         info = inventory(remote)
         remote['name'] = ask('Foreign server name', f"foreign-{len(config['remotes'])+1}")
@@ -321,7 +322,7 @@ def add_remote(config):
         candidate['remotes'].append(remote)
         add_mapping(candidate, remote, info)
     except BaseException:
-        if remote and remote.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp'):
+        if remote and remote.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
             ssh_transport.remove(remote['id'])
         raise
 
@@ -427,6 +428,8 @@ def uninstall(purge=False):
     Path('/etc/systemd/system/poolbridge.slice').unlink(missing_ok=True)
     run('systemctl', 'daemon-reload')
     Path('/usr/local/bin/poolbridge').unlink(missing_ok=True)
+    alias = Path('/usr/local/bin/zero-tunnel')
+    if alias.is_symlink() and str(alias.readlink()) == '/usr/local/bin/poolbridge': alias.unlink()
     shutil.rmtree('/usr/local/lib/poolbridge', ignore_errors=True)
     if purge:
         shutil.rmtree(ETC, ignore_errors=True)
@@ -460,7 +463,7 @@ def menu():
                 setup()
                 continue
             config = load()
-            print('\nPoolBridge / مدیریت تونل\n1) Status / IPs\n2) ' +
+            print('\nZero Tunnel / مدیریت تونل\n1) Status / IPs\n2) ' +
                   ('Main IP / 20-character API key\n3) Scan / rename exit IPs' if config['role'] == 'foreign' else
                    'Add foreign server\n3) Add local port / exit mapping\n4) Remove mapping\n5) Rename mapping\n6) Remove foreign server\n7) Xray outbound JSON') +
                   '\n12) Rename foreign server (Iran)\n13) API keys (Foreign)\n14) Panel / login / IP SSL certificate\n8) Restart\n9) Logs\n10) Update\n11) Uninstall\n0) Exit')
@@ -486,7 +489,7 @@ def menu():
                 config['remotes'].remove(r)
                 config['mappings'] = [m for m in config['mappings'] if m['remote_id'] != r['id']]
                 save(config)
-                if r.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp'):
+                if r.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
                     ssh_transport.remove(r['id'])
             elif option == '7':
                 xray(config)
@@ -527,7 +530,7 @@ def menu():
 
 def logs():
     subprocess.run(['journalctl', '-u', SERVICE, '-u', 'poolbridge-ssh', '-u', 'poolbridge-link-*',
-                    '-u', 'poolbridge-hedioum-*', '-u', 'poolbridge-rathole-*', '-u', 'poolbridge-frp-*', '-u', 'poolbridge-backpack-*', '-n', '120', '--no-pager'], check=False)
+                    '-u', 'poolbridge-hedioum-*', '-u', 'poolbridge-rathole-*', '-u', 'poolbridge-frp-*', '-u', 'poolbridge-chisel-*', '-u', 'poolbridge-backpack-*', '-n', '120', '--no-pager'], check=False)
 
 
 def main():
@@ -536,7 +539,7 @@ def main():
             raise ValueError('Run with sudo/root')
         run(sys.executable, str(Path(__file__).resolve().parent / 'panel.py'), *sys.argv[2:])
         return
-    parser = argparse.ArgumentParser(description='PoolBridge manager')
+    parser = argparse.ArgumentParser(description='Zero Tunnel manager')
     parser.add_argument('command', nargs='?', default='menu', choices=['menu', 'setup', 'status', 'pair', 'key', 'restore-transport', 'xray', 'update', 'uninstall', 'logs', 'keys'])
     parser.add_argument('--legacy', action='store_true', help='Print a legacy direct-TLS PB1 pairing code')
     parser.add_argument('--source')

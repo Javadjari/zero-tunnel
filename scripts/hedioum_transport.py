@@ -93,24 +93,15 @@ def install():
             finally:
                 Path(temporary).unlink(missing_ok=True)
             return
-    token_path = ssh.ETC / 'github-token'
-    if not token_path.is_file():
-        raise ValueError('The memory-tuned Hedioum component needs the saved read-only GitHub token. Run the private GitHub installer with your token; settings are preserved.')
-    github_token = token_path.read_text().strip()
-    headers = {'Authorization': 'Bearer '+github_token, 'User-Agent': 'PoolBridge-component', 'Accept': 'application/vnd.github+json'}
-    opener = urllib.request.build_opener(ComponentRedirect())
-    api = 'https://api.github.com/repos/Javadjari/poolbridge'
-    with opener.open(urllib.request.Request(api+'/releases/tags/hedioum-'+VERSION, headers=headers), timeout=30) as response:
-        metadata = json.loads(response.read(1024*1024))
-    asset = next((asset for asset in metadata.get('assets', []) if asset.get('name') == 'hedioum-linux-'+arch), None)
-    if asset is None or not isinstance(asset.get('id'), int):
-        raise ValueError('Pinned Hedioum component is not published for this architecture')
+    # Public component releases require no GitHub token.
+    url = 'https://github.com/Javadjari/zero-tunnel/releases/download/hedioum-'+VERSION+'/hedioum-linux-'+arch
+    headers = {'User-Agent': 'ZeroTunnel-component', 'Accept': 'application/octet-stream'}
+    # The final archive digest is pinned regardless of the download route.
     BINARY.parent.mkdir(parents=True, exist_ok=True)
     fd, temporary = tempfile.mkstemp(dir=BINARY.parent, prefix='.hedioum-')
     try:
         digest, size = hashlib.sha256(), 0
-        download_headers = dict(headers, Accept='application/octet-stream')
-        with os.fdopen(fd, 'wb') as output, opener.open(urllib.request.Request(api+'/releases/assets/'+str(asset['id']), headers=download_headers), timeout=60) as response:
+        with os.fdopen(fd, 'wb') as output, urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=60) as response:
             while True:
                 data = response.read(256*1024)
                 if not data:

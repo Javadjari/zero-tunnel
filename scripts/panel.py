@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PoolBridge HTTPS console. Standard library, fixed actions, no shell endpoint."""
+"""Zero Tunnel HTTPS console. Standard library, fixed actions, no shell endpoint."""
 import argparse
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -132,7 +132,7 @@ def install(port=None, path=None, username=None, reset=False):
     if reset:
         revoke_sessions()
     m.ssh_transport.write(m.ssh_transport.UNITS / UNIT, f'''[Unit]
-Description=PoolBridge HTTPS management console
+Description=Zero Tunnel HTTPS management console
 After=network-online.target
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -209,7 +209,7 @@ def services(config):
         units += [f"poolbridge-{v['engine']}-client-{identifier}.service" for identifier,v in config.get('reverse_links', {}).items()]
     if config:
         for r in config.get('remotes', []):
-            if r.get('transport') in ('rathole', 'frp'):
+            if r.get('transport') in ('rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
                 units += [f"poolbridge-{r['transport']}-server-{r['id']}.service"]
             if r.get('transport') in ('ssh', 'hedioum', 'backpack'):
                 units += [f"poolbridge-backpack-server-{r['id']}.service" if r.get('transport') == 'backpack' else f"poolbridge-link-{r['id']}.service"]
@@ -243,7 +243,7 @@ def settings_action(data):
 
 
 def start_job(action, data):
-    allowed = {'setup', 'add_remote', 'add_path', 'create_key', 'rename_key', 'revoke_key', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
+    allowed = {'bulk_paths', 'setup', 'add_remote', 'add_path', 'create_key', 'rename_key', 'revoke_key', 'change_protocol', 'rename_remote', 'remove_remote', 'add_mapping', 'remove_mapping', 'rename_mapping',
                'save_exits', 'hedioum_ports', 'key_info', 'check_remote', 'backpack_info', 'restart', 'repair', 'update', 'uninstall', 'backup', 'restore', 'panel_settings', 'panel_ssl', 'inspect_server', 'quick_add', 'edit_mapping',
                'xui_connect', 'xui_inventory', 'xui_apply', 'xui_remove', 'xui_recover', 'xui_disconnect'}
     if action not in allowed:
@@ -363,7 +363,7 @@ class Server(ThreadingHTTPServer):
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = 'PoolBridge'
+    server_version = 'ZeroTunnel'
 
     def log_message(self, *args):
         pass
@@ -464,7 +464,7 @@ class Handler(BaseHTTPRequestHandler):
                 if demo:
                     return self.reply(200, {'text': 'Preview mode · no server logs'})
                 result = subprocess.run(['journalctl', '-u', 'poolbridge', '-u', 'poolbridge-ssh', '-u', 'poolbridge-link-*',
-                                         '-u', 'poolbridge-backpack-*', '-u', 'poolbridge-rathole-*', '-u', 'poolbridge-frp-*', '-u', 'poolbridge-hedioum-*', '-u', 'poolbridge-update-*', '-n', '120', '--no-pager', '-o', 'short-iso'],
+                                         '-u', 'poolbridge-backpack-*', '-u', 'poolbridge-rathole-*', '-u', 'poolbridge-frp-*', '-u', 'poolbridge-chisel-*', '-u', 'poolbridge-hedioum-*', '-u', 'poolbridge-update-*', '-n', '120', '--no-pager', '-o', 'short-iso'],
                                         capture_output=True, text=True, timeout=10)
                 return self.reply(200, {'text': result.stdout[-60000:]})
             if route == 'api/xray':
@@ -574,7 +574,7 @@ def demo_state(role="iran"):
                     'active_connections': 15, 'exits': [{'id': 'one', 'name': 'خروجی اصلی', 'ip': '192.0.2.20'}]}
                     for i,r in enumerate(remotes)}},
         'services': [{'unit': 'poolbridge.service', 'state': 'active'}], 'protocols': ops.CATALOG, 'addresses': [],
-        'version': '0.10.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/', 'tls': {'kind': 'self-signed', 'renewal': None}},
+        'version': '0.11.0', 'hostname': 'iran-gateway-01', 'username': 'admin', 'panel': {'port': 47831, 'path': '/preview/', 'tls': {'kind': 'self-signed', 'renewal': None}},
         'audit': [], 'jobs': [], 'time': now, 'csrf': ''}
     if role == 'foreign':
         result['config'] = {'role': 'foreign', 'ssh_port': 9444, 'exits': [
@@ -586,6 +586,7 @@ def demo_state(role="iran"):
             'active_connections': 15, 'total_connections': 932, 'bytes_upload': 2.5e9, 'bytes_download': 8.6e9}}
     else:
         for index, value in enumerate(result['metrics']['remotes'].values()):
+            value['control_tcp'] = {'ok': index != 2, 'ms': 22+index*4 if index != 2 else None}
             value['ping'] = {'method': 'ICMP', 'rtt_ms': 42.357+index*11, 'loss_percent': 0, 'checked_at': now, 'samples': 3}
             value['exits'] = [{'id': 'one', 'name': 'خروجی اصلی', 'ip': '192.0.2.20'}, {'id': 'two', 'name': 'خروجی دوم', 'ip': '192.0.2.21'}]
     result['addresses'] = [{'ip': '192.0.2.1' if role != 'foreign' else '192.0.2.20', 'interface': 'eth0'}]
@@ -606,7 +607,7 @@ def serve(demo=False, port=8765, demo_role="iran"):
         server.tls_stamp = panel_tls.stamp()
         server.monitor = Monitor(m.ETC)
         server.monitor.start()
-    print(f"PoolBridge console listening on {settings['bind']}:{settings['port']}{settings['path']}", flush=True)
+    print(f"Zero Tunnel console listening on {settings['bind']}:{settings['port']}{settings['path']}", flush=True)
     try:
         server.serve_forever()
     finally:

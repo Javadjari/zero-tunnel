@@ -38,15 +38,15 @@ jobs:
         env:
           POOLBRIDGE_GITHUB_TOKEN: ${{ github.token }}
         run: |
-          sudo --preserve-env=POOLBRIDGE_GITHUB_TOKEN,GITHUB_SHA env "PATH=$PATH" python3 - <<'PY'
+          sudo --preserve-env=POOLBRIDGE_GITHUB_TOKEN,GITHUB_SHA,GITHUB_REPOSITORY env "PATH=$PATH" python3 - <<'PY'
           import os, sys, urllib.request
           token = os.environ.pop('POOLBRIDGE_GITHUB_TOKEN')
           ref = os.environ['GITHUB_SHA']
           request = urllib.request.Request(
-              'https://api.github.com/repos/Javadjari/poolbridge/contents/bootstrap.py?ref=' + ref,
+              'https://api.github.com/repos/'+os.environ.get('GITHUB_REPOSITORY','Javadjari/poolbridge')+'/contents/bootstrap.py?ref=' + ref,
               headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github.raw+json', 'User-Agent': 'PoolBridge-installer'})
           code = urllib.request.urlopen(request, timeout=60).read()
-          sys.argv = ['bootstrap.py', '--ref', ref, '--no-setup', '--no-save-token']
+          sys.argv = ['bootstrap.py', '--repo', os.environ['GITHUB_REPOSITORY'], '--ref', ref, '--no-setup', '--no-save-token']
           exec(compile(code, 'bootstrap.py', 'exec'), {'__name__': '__main__', 'BOOTSTRAP_TOKEN': token})
           PY
       - name: Verify pinned Certbot and console TLS hot reload

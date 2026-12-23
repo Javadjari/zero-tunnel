@@ -36,6 +36,15 @@ class LightweightMonitoring(unittest.TestCase):
             self.assertEqual(result['history'],[])
             self.assertEqual(result['latest']['cpu'],12)
             sampler.pool.shutdown()
+    def test_group_diagnostic_reports_partial_api_loss_separately(self):
+        import latency
+        with patch.object(m, 'inventory', side_effect=[{}, OSError('timeout'), {}]), patch.object(latency, 'ping', return_value={'loss_percent': 100}), patch.object(latency, 'tcp_control', return_value={'ok': True, 'ms': 10}):
+            result = latency.route_test({'name':'route','endpoint':'192.0.2.1:9444','transport':'ssh'})
+        self.assertFalse(result['ok'])
+        self.assertEqual(result['api_loss'], 33.3)
+        self.assertEqual(result['ping']['loss_percent'], 100)
+        self.assertTrue(result['control_tcp']['ok'])
+
     def test_periodic_probe_uses_lightweight_inventory(self):
         with tempfile.TemporaryDirectory() as folder:
             sampler = monitor.Monitor(Path(folder))

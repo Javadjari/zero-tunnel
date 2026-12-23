@@ -21,7 +21,7 @@ def metadata():
     info = json.loads(result.stdout)
     config = credentials.view(m.load(), KEY_ID)
     ports = config.get('hedioum_ports', {})
-    info.update(control_version=1, capabilities=['ssh', 'hedioum', 'backpack-v1', 'reverse-v1', 'ensure_transport'],
+    info.update(control_version=1, capabilities=['ssh', 'hedioum', 'backpack-v1', 'reverse-v1', 'reverse-v2', 'ensure_transport'],
                 hedioum_mimic=config.get('hedioum_mimic', 'tls'), hedioum_server_name=config.get('hedioum_server_name', ''),
                 hedioum_exits=[dict(e, port=ports[e['id']]) for e in config.get('exits', []) if e['id'] in ports])
     return info

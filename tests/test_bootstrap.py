@@ -34,6 +34,17 @@ class BootstrapTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 b.read_token()
 
+    def test_anonymous_public_download_has_no_auth_header(self):
+        from unittest.mock import MagicMock
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = b'archive'
+        opener = MagicMock()
+        opener.open.return_value = response
+        with patch.object(b.urllib.request, 'build_opener', return_value=opener):
+            self.assertEqual(b.download('owner/repo', 'main'), b'archive')
+        request = opener.open.call_args.args[0]
+        self.assertIsNone(request.get_header('Authorization'))
+
     def test_safe_source_extraction(self):
         data = archive_bytes([('owner-repo-sha/install.sh', b'echo hello\n', tarfile.REGTYPE),
                               ('owner-repo-sha/go.mod', b'module test\n', tarfile.REGTYPE)])

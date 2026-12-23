@@ -3,6 +3,7 @@ import base64
 import gzip
 import hashlib
 import hmac
+import http.client
 import json
 import os
 from pathlib import Path
@@ -132,6 +133,29 @@ def tcp_reachable(address, attempts=1):
     return False
 
 
+def websocket_reachability(address):
+    """Verify FRP's documented HTTP upgrade without sending credentials."""
+    host, port = ssh.endpoint(address)
+    key = base64.b64encode(os.urandom(16)).decode('ascii')
+    expected = base64.b64encode(hashlib.sha1((key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode('ascii')).digest()).decode('ascii')
+    connection = http.client.HTTPConnection(host, port, timeout=4)
+    try:
+        connection.request('GET', '/~!frp', headers={
+            'Connection': 'Upgrade', 'Upgrade': 'websocket', 'Sec-WebSocket-Key': key,
+            'Sec-WebSocket-Version': '13',
+        })
+        response = connection.getresponse()
+        if response.status != 101:
+            return f'HTTP {response.status}'
+        return 'upgrade verified' if hmac.compare_digest(response.getheader('Sec-WebSocket-Accept', ''), expected) else 'invalid upgrade response'
+    except TimeoutError:
+        return 'upgrade timed out'
+    except (OSError, http.client.HTTPException):
+        return 'upgrade connection failed'
+    finally:
+        connection.close()
+
+
 def unit_status(kind, role, identifier):
     """Return bounded, non-secret diagnostics instead of copying vendor logs."""
     name = unit(kind, role, identifier)
@@ -154,10 +178,18 @@ def unit_status(kind, role, identifier):
         (('connection refused',), 'connection refused'),
         (('timeout', 'timed out', 'no recent network activity', 'network is unreachable', 'no route to host'), 'network timeout or unreachable'),
         (('connection reset', 'broken pipe'), 'connection reset'),
+        (('bad status', 'bad handshake', 'unexpected eof'), 'handshake rejected or closed'),
     )
     reason = next((message for patterns, message in checks if any(pattern in logs for pattern in patterns)), 'no classified error')
     if fields.get('Result') == 'oom-kill':
         reason = 'memory limit reached'
+    if kind in FRP_MODES and role == 'client' and reason == 'no classified error':
+        if 'start proxy success' in logs:
+            reason = 'proxy registered'
+        elif 'login to server success' in logs:
+            reason = 'login succeeded; proxy not registered'
+        elif 'try to connect to server' in logs:
+            reason = 'login pending'
     return {'state': state, 'reason': reason}
 
 
@@ -171,6 +203,8 @@ def status_foreign(config, identifier, key_id=None):
     status = unit_status(value['engine'], 'client', identifier)
     status['callback_tcp'] = tcp_reachable(value['callback'])
     status['core_tcp'] = tcp_reachable('127.0.0.1:'+str(ssh.endpoint(config['listen'])[1]))
+    if value['engine'] == 'frp-ws':
+        status['websocket'] = websocket_reachability(value['callback'])
     return status
 
 
@@ -228,7 +262,7 @@ def config_text(kind, role, identifier, values):
                else 'remote_public_key = '+quote(values['public']))
         target = 'bind_addr = '+quote('127.0.0.1:'+str(local)) if role == 'server' else 'local_addr = '+quote('127.0.0.1:'+str(tls_port))
         return common+transport+key+'\n['+role+'.services.bridge]\n'+target+'\n'
-    common = 'auth.method = "token"\nauth.token = '+quote(values['secret'])+'\nauth.additionalScopes = ["HeartBeats", "NewWorkConns"]\nlog.to = "console"\nlog.level = "warn"\n'
+    common = 'auth.method = "token"\nauth.token = '+quote(values['secret'])+'\nauth.additionalScopes = ["HeartBeats", "NewWorkConns"]\nlog.to = "console"\nlog.level = "'+('info' if kind == 'frp-ws' else 'warn')+'"\n'
     common += 'transport.tcpMux = '+('false' if kind == 'frp-tcp' else 'true')+'\ntransport.tcpMuxKeepaliveInterval = 20\n'
     if role == 'server' and kind in UDP_ENGINES:
         common += ('quicBindPort' if kind == 'frp-quic' else 'kcpBindPort')+' = '+str(port)+'\n'
@@ -294,6 +328,8 @@ MemoryMax=96M
 MemorySwapMax=0
 Slice=poolbridge.slice
 TasksMax=128
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=100
 OOMScoreAdjust=400
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -349,13 +385,15 @@ def sync_foreign(remote):
         local = unit_status(kind, 'server', remote['id'])
         try:
             foreign = ssh.control_call(ssh.ETC/'ssh'/remote['id']/'client.conf',
-                                       {'action': 'reverse_status', 'id': remote['id']}, timeout=18)
+                                       {'action': 'reverse_status', 'id': remote['id']}, timeout=28)
         except (OSError, ValueError, subprocess.SubprocessError):
             foreign = None
         # All states/reasons returned by the owning service are fixed labels, not raw logs.
         details = f"Iran service: {local['state']} ({local['reason']})."
         if isinstance(foreign, dict) and {'state', 'reason', 'callback_tcp', 'core_tcp'} <= foreign.keys():
             details += f" Foreign client: {foreign['state']} ({foreign['reason']}). Callback TCP: {'reachable' if foreign['callback_tcp'] else 'unreachable'}; foreign core: {'reachable' if foreign['core_tcp'] else 'unreachable'}."
+            if kind == 'frp-ws' and 'websocket' in foreign:
+                details += f" WebSocket: {foreign['websocket']}."
         else:
             details += ' Foreign diagnostics unavailable; update both servers.'
         network = 'TCP and UDP' if kind in UDP_ENGINES else 'TCP'

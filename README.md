@@ -5,7 +5,7 @@
 
 **SSH · AsyncSSH · Paramiko · Rathole · FRP · Hedioum · BackPack · Chisel**
 
-`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `v0.12.0`
+`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `v0.13.0`
 
 [نصب](#نصب) · [راه‌اندازی BackPack](docs/BACKPACK.md) · [پنل](docs/PANEL.md) · [تست‌ها](https://github.com/Javadjari/zero-tunnel/actions)
 

@@ -1,17 +1,110 @@
 <!doctype html>
 <html lang="fa" dir="rtl">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark"><title>Zero Tunnel · Console</title><link rel="stylesheet" href="style.css?v=0.12.0"><link rel="stylesheet" href="role-console.css?v=0.12.0"><script src="console-ui.js?v=0.12.0" defer></script><script src="xui-ui.js?v=0.12.0" defer></script><script src="app.js?v=0.12.0" defer></script></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Zero Tunnel · Console</title>
+  <link rel="stylesheet" href="style.css?v=0.13.0">
+  <link rel="stylesheet" href="role-console.css?v=0.13.0">
+  <script src="console-ui.js?v=0.13.0" defer></script>
+  <script src="xui-ui.js?v=0.13.0" defer></script>
+  <script src="app.js?v=0.13.0" defer></script>
+</head>
 <body>
-<div id="request-progress" class="request-progress" role="progressbar" aria-label="دریافت اطلاعات سرور" hidden></div>
-<a class="skip" href="#main">رفتن به محتوا</a>
-<section id="login" class="login-wrap" hidden>
-  <div class="login-story"><div class="wordmark"><span class="brand-mark">Z<span>T</span></span><b>Zero Tunnel</b></div><span class="eyebrow">YOUR NETWORK. YOUR CONTROL.</span><h1>یک مسیر روشن<br>برای همهٔ اتصال‌ها.</h1><p>مدیریت سرورها، خروجی‌ها و سلامت تونل؛ در یک فضای شخصی.</p><div class="login-orbit" aria-hidden="true"><i></i><i></i><i></i><span>ZT</span></div><small>کنسول خصوصی مدیریت شبکه</small></div>
-  <form id="login-form" class="login-card"><span class="eyebrow">SECURE ACCESS</span><h2>ورود به فضای شخصی</h2><p>سرورها و مسیرهایت، در یک کنسول امن.</p><label for="login-username">نام کاربری</label><input id="login-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" required maxlength="32"><label for="login-password">رمز عبور</label><div class="password-field"><input id="login-password" name="password" type="password" autocomplete="current-password" dir="ltr" required maxlength="256"><button id="password-toggle" class="quiet" type="button" aria-controls="login-password" aria-pressed="false" aria-label="نمایش رمز عبور">نمایش</button></div><label class="remember-option"><input type="checkbox" name="remember"><span>مرا به خاطر بسپار <small>۳۰ روز، فقط روی دستگاه شخصی</small></span></label><p id="login-error" class="error" role="alert"></p><button class="primary login-submit" type="submit">ورود به کنسول <span aria-hidden="true">←</span></button><small>خروج از حساب یا تغییر رمز، ورودهای ذخیره‌شده را لغو می‌کند.</small></form>
-</section>
-<div id="shell" class="shell" hidden>
-  <aside class="sidebar"><a class="wordmark" href="#overview"><span class="brand-mark">Z<span>T</span></span><b>Zero Tunnel<small>PRIVATE NETWORK CONSOLE</small></b></a><div class="workspace"><span class="workspace-icon">ZT</span><div><b id="side-host">سرور شخصی</b><small id="side-role">در حال دریافت…</small></div><span class="dot"></span></div><span class="nav-label">فضای مدیریت</span><nav aria-label="بخش‌های پنل"><button data-page="overview" class="nav-item active">نمای کلی</button><button data-page="servers" class="nav-item">سرورهای خارج</button><button data-page="mappings" class="nav-item">پورت‌ها و خروجی‌ها</button><button data-page="xui" class="nav-item">کانفیگ و مسیریابی 3x-ui</button><button data-page="monitoring" class="nav-item">مانیتورینگ</button><button data-page="protocols" class="nav-item">پروتکل‌ها</button><button data-page="exits" class="nav-item">IPهای این سرور</button><button data-page="logs" class="nav-item">رویدادها و لاگ</button><button data-page="keys" class="nav-item">کلیدهای اتصال</button><button data-page="settings" class="nav-item">تنظیمات</button></nav><div class="sidebar-bottom"><div class="privacy-note"><span class="dot"></span><b>فضای اختصاصی تو</b><small>بدون وابستگی رابط به CDN</small></div><button class="nav-item" data-action="logout">خروج از حساب</button><small id="version">Zero Tunnel</small></div></aside>
-  <div class="content"><header class="topbar"><div><span class="breadcrumb">فضای مدیریت <span>/</span> <b id="crumb">نمای کلی</b></span></div><div class="top-actions"><button class="quiet" id="pause" data-action="pause">توقف بروزرسانی زنده</button><span id="live-status" class="live"><i class="dot"></i> در حال اتصال</span><button class="mobile-logout quiet" data-action="logout">خروج</button><span class="avatar">AD</span></div></header><main id="main" tabindex="-1"><div id="demo-banner" class="notice" hidden>پیش‌نمایش طراحی · داده‌ها نمونه‌اند و عملیات مدیریتی غیرفعال است.</div><div id="global-error" class="notice danger" role="alert" hidden></div><div id="page"></div></main><footer><span>Zero Tunnel Console <span class="muted">/ اتصال، با دید بهتر.</span></span><span id="last-update">—</span></footer></div>
-</div>
-<dialog id="modal" aria-labelledby="modal-title"><form id="action-form"><div class="modal-head"><div><span class="eyebrow">ZERO TUNNEL / MANAGE</span><h2 id="modal-title"></h2></div><button type="button" class="icon-button" data-action="close-modal" aria-label="بستن">×</button></div><div id="modal-body"></div><section id="job-progress" class="job-progress" aria-live="polite" hidden></section><p id="form-error" class="error" role="alert"></p><div id="modal-buttons" class="modal-buttons"><button type="button" class="quiet" data-action="close-modal">انصراف</button><button type="submit" class="primary" id="submit-action">ذخیره و اعمال</button></div></form></dialog>
-<div id="toast" class="toast" role="status" hidden></div>
-</body></html>
+  <div id="request-progress" class="request-progress" role="progressbar" aria-label="دریافت اطلاعات سرور" hidden></div>
+  <a class="skip" href="#main">رفتن به محتوا</a>
+  <section id="login" class="login-wrap" hidden>
+    <div class="login-story">
+      <div class="wordmark"><span class="brand-mark">ZT</span><b>Zero Tunnel</b></div>
+      <h1>کنسول مدیریت<br>شبکهٔ شخصی</h1>
+      <div class="login-intro-line" aria-hidden="true"></div>
+      <p>به سرورهای خارج، مسیرهای اتصال و مانیتورینگ شبکه‌ات دسترسی داشته باش.</p>
+    </div>
+    <form id="login-form" class="login-card" aria-labelledby="login-title">
+      <h2 id="login-title">ورود به پنل</h2>
+      <p>نام کاربری و رمز عبور سرور را وارد کن.</p>
+      <label for="login-username">نام کاربری</label>
+      <input id="login-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" dir="ltr" required maxlength="32">
+      <label for="login-password">رمز عبور</label>
+      <div class="password-field">
+        <input id="login-password" name="password" type="password" autocomplete="current-password" dir="ltr" required maxlength="256">
+        <button id="password-toggle" class="quiet" type="button" aria-controls="login-password" aria-pressed="false" aria-label="نمایش رمز عبور">نمایش</button>
+      </div>
+      <label class="remember-option"><input type="checkbox" name="remember"><span>مرا به خاطر بسپار <small>۳۰ روز، فقط روی دستگاه شخصی</small></span></label>
+      <p id="login-error" class="error" role="alert"></p>
+      <button class="primary login-submit" type="submit">ورود به کنسول <span aria-hidden="true">←</span></button>
+      <small>خروج از حساب یا تغییر رمز، ورودهای ذخیره‌شده را لغو می‌کند.</small>
+    </form>
+  </section>
+  <div id="shell" class="shell" hidden>
+    <aside class="sidebar" data-open="false">
+      <div class="sidebar-head">
+        <a class="wordmark" href="#overview"><span class="brand-mark">ZT</span><b>Zero Tunnel<small>NETWORK CONSOLE</small></b></a>
+        <button type="button" id="nav-toggle" class="nav-toggle quiet" aria-controls="main-nav" aria-expanded="false" aria-label="نمایش منو">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+      </div>
+      <div class="workspace">
+        <span class="workspace-icon">ZT</span>
+        <div><b id="side-host">سرور شخصی</b><small id="side-role">در حال دریافت…</small></div>
+        <span class="dot"></span>
+      </div>
+      <nav id="main-nav" aria-label="بخش‌های پنل">
+        <div class="nav-group">
+          <span class="nav-label">عملیات شبکه</span>
+          <button data-page="overview" class="nav-item active">نمای کلی</button>
+          <button data-page="servers" class="nav-item">سرورهای خارج</button>
+          <button data-page="mappings" class="nav-item">پورت‌ها و خروجی‌ها</button>
+          <button data-page="exits" class="nav-item">IPهای این سرور</button>
+          <button data-page="keys" class="nav-item">کلیدهای اتصال</button>
+          <button data-page="protocols" class="nav-item">پروتکل‌ها</button>
+          <button data-page="xui" class="nav-item">کانفیگ و مسیریابی 3x-ui</button>
+        </div>
+        <div class="nav-group">
+          <span class="nav-label">سیستم</span>
+          <button data-page="monitoring" class="nav-item">مانیتورینگ</button>
+          <button data-page="logs" class="nav-item">رویدادها و لاگ</button>
+          <button data-page="settings" class="nav-item">تنظیمات</button>
+        </div>
+      </nav>
+      <div class="sidebar-bottom">
+        <button class="nav-item" data-action="logout">خروج از حساب <span aria-hidden="true">↗</span></button>
+        <small id="version">Zero Tunnel</small>
+      </div>
+    </aside>
+    <div class="content">
+      <header class="topbar">
+        <div class="breadcrumb"><span class="breadcrumb-prefix">پنل مدیریت</span><span>/</span><b id="crumb">نمای کلی</b></div>
+        <div class="top-actions">
+          <span id="live-status" class="live"><i class="dot"></i> در حال اتصال</span>
+          <button class="quiet" id="pause" data-action="pause">توقف بروزرسانی زنده</button>
+          <span class="avatar">AD</span>
+        </div>
+      </header>
+      <main id="main" tabindex="-1">
+        <div id="demo-banner" class="notice" hidden>پیش‌نمایش طراحی · داده‌ها نمونه‌اند و عملیات مدیریتی غیرفعال است.</div>
+        <div id="global-error" class="notice danger" role="alert" hidden></div>
+        <div id="page"></div>
+      </main>
+      <footer><span>Zero Tunnel Console</span><span id="last-update">—</span></footer>
+    </div>
+  </div>
+  <dialog id="modal" aria-labelledby="modal-title">
+    <form id="action-form">
+      <div class="modal-head">
+        <div><h2 id="modal-title"></h2></div>
+        <button type="button" class="icon-button" data-action="close-modal" aria-label="بستن">×</button>
+      </div>
+      <div id="modal-body"></div>
+      <section id="job-progress" class="job-progress" aria-live="polite" hidden></section>
+      <p id="form-error" class="error" role="alert"></p>
+      <div id="modal-buttons" class="modal-buttons">
+        <button type="button" class="quiet" data-action="close-modal">انصراف</button>
+        <button type="submit" class="primary" id="submit-action">ذخیره و اعمال</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

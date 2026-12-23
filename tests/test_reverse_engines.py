@@ -1,10 +1,14 @@
 """Security boundaries and failure behavior for simultaneous native paths."""
 import copy
+import base64
+import hashlib
+import http.server
 import json
 from pathlib import Path
 import sys
 import tempfile
 import subprocess
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -94,6 +98,34 @@ class ReverseEngines(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Callback TCP: unreachable; foreign core: reachable'):
                 rt.sync_foreign(remote)
         self.assertEqual(call.call_args.args[1], {'action': 'reverse_status', 'id': remote['id']})
+
+    def test_websocket_upgrade_probe_checks_actual_http_response(self):
+        class Upgrade(http.server.BaseHTTPRequestHandler):
+            def do_GET(handler):
+                if handler.path != '/~!frp':
+                    handler.send_error(404)
+                    return
+                key = handler.headers['Sec-WebSocket-Key']
+                accept = base64.b64encode(hashlib.sha1((key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode()).digest()).decode()
+                handler.send_response(handler.server.status)
+                handler.send_header('Sec-WebSocket-Accept', accept)
+                handler.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        with http.server.HTTPServer(('127.0.0.1', 0), Upgrade) as server:
+            server.status = 101
+            worker = threading.Thread(target=server.serve_forever, daemon=True)
+            worker.start()
+            try:
+                address = '127.0.0.1:'+str(server.server_port)
+                self.assertEqual(rt.websocket_reachability(address), 'upgrade verified')
+                server.status = 403
+                self.assertEqual(rt.websocket_reachability(address), 'HTTP 403')
+            finally:
+                server.shutdown()
+                worker.join()
 
     def test_add_path_reuses_saved_credential_without_replacing_old_mappings(self):
         original = {'role': 'iran', 'remotes': [{'id': 'a'*12, 'name': 'My server', 'endpoint': '192.0.2.1:9444', 'token': 'x'*20}],

@@ -62,6 +62,8 @@ try:
                 status = m.ssh_transport.control_call(m.ssh_transport.ETC/'ssh'/identifier/'client.conf',
                                                         {'action':'reverse_status','id':identifier})
                 assert status['state'] == 'active' and status['core_tcp'] and status['callback_tcp'], status
+                if engine == 'frp-ws':
+                    assert status['websocket'] == 'upgrade verified', status
             removed = ops.execute('bulk_paths', {'operation':'remove_remote','targets':[identifier]})
             assert removed['results'][0]['ok']
             print(engine+': TCP, persistent UDP, source exit, bulk check/removal passed',flush=True)

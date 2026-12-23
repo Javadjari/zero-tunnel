@@ -53,8 +53,12 @@ jobs:
       - name: Verify pinned Certbot and console TLS hot reload
         run: |
           sudo env "PATH=$PATH" python3 tests/panel-tls-smoke.py
-      - name: Install, configure, update, rollback, uninstall
-        run: sudo env "PATH=$PATH" bash tests/ubuntu-smoke.sh
+      - name: Install and configure disposable hosts
+        run: sudo env "PATH=$PATH" bash tests/ubuntu-smoke.sh prepare
+      - name: Exercise all new TCP/UDP and SSH carriers
+        run: sudo env "PATH=$PATH" python3 tests/new-carriers-smoke.py
+      - name: Configure, update, rollback, uninstall
+        run: sudo env "PATH=$PATH" bash tests/ubuntu-smoke.sh resume
       - name: Cross compile
         run: |
           CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o dist/poolbridge-linux-amd64 ./cmd/poolbridge

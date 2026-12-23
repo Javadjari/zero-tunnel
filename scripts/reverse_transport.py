@@ -139,10 +139,11 @@ def websocket_reachability(address):
     key = base64.b64encode(os.urandom(16)).decode('ascii')
     expected = base64.b64encode(hashlib.sha1((key+'258EAFA5-E914-47DA-95CA-C5AB0DC85B11').encode('ascii')).digest()).decode('ascii')
     connection = http.client.HTTPConnection(host, port, timeout=4)
+    origin = 'http://'+('['+host+']' if ':' in host else host)+':'+str(port)
     try:
         connection.request('GET', '/~!frp', headers={
             'Connection': 'Upgrade', 'Upgrade': 'websocket', 'Sec-WebSocket-Key': key,
-            'Sec-WebSocket-Version': '13',
+            'Sec-WebSocket-Version': '13', 'Origin': origin,
         })
         response = connection.getresponse()
         if response.status != 101:

@@ -102,7 +102,7 @@ class ReverseEngines(unittest.TestCase):
     def test_websocket_upgrade_probe_checks_actual_http_response(self):
         class Upgrade(http.server.BaseHTTPRequestHandler):
             def do_GET(handler):
-                if handler.path != '/~!frp':
+                if handler.path != '/~!frp' or not handler.headers.get('Origin'):
                     handler.send_error(404)
                     return
                 key = handler.headers['Sec-WebSocket-Key']

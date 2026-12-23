@@ -308,8 +308,10 @@ def add_remote(config):
             # Validate before prompting for the secret.
             ssh_transport.endpoint(address or '')
             token = getpass.getpass('API key / کلید ۲۰ کاراکتری: ').strip()
-            choices = ['ssh','hedioum','backpack','rathole','frp','frp-tcp','frp-ws','chisel','frp-quic','frp-kcp']
-            for i, choice in enumerate(choices, 1): print(f'{i}) {choice}')
+            choices = ['ssh','hedioum','backpack','rathole','frp','frp-tcp','frp-ws','chisel','frp-quic','frp-kcp','ssh-async','ssh-paramiko']
+            from operations import CATALOG
+            networks = {item['id']:item['network'] for item in CATALOG}
+            for i, choice in enumerate(choices, 1): print(f'{i}) {choice} [{networks[choice]}]')
             protocol = {str(i): choice for i, choice in enumerate(choices, 1)}.get(ask('Transport', '1'))
             if not protocol:
                 raise ValueError('Select a listed transport')
@@ -322,7 +324,7 @@ def add_remote(config):
         candidate['remotes'].append(remote)
         add_mapping(candidate, remote, info)
     except BaseException:
-        if remote and remote.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
+        if remote and remote.get('transport') in ssh_transport.MANAGED_CARRIERS:
             ssh_transport.remove(remote['id'])
         raise
 
@@ -489,7 +491,7 @@ def menu():
                 config['remotes'].remove(r)
                 config['mappings'] = [m for m in config['mappings'] if m['remote_id'] != r['id']]
                 save(config)
-                if r.get('transport') in ('ssh', 'hedioum', 'backpack', 'rathole', 'frp', 'frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
+                if r.get('transport') in ssh_transport.MANAGED_CARRIERS:
                     ssh_transport.remove(r['id'])
             elif option == '7':
                 xray(config)

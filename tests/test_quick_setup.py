@@ -44,6 +44,16 @@ class QuickSetup(unittest.TestCase):
                 ops.quick_add(self.config, data)
             connect.assert_not_called()
 
+    def test_new_reverse_engines_require_callback_before_connecting(self):
+        for protocol in ('frp-tcp', 'frp-ws', 'chisel', 'frp-quic', 'frp-kcp'):
+            with self.subTest(protocol=protocol):
+                data = copy.deepcopy(self.data)
+                data['paths'][1] = {'protocol': protocol, 'port': 10803, 'exit_id': 'one'}
+                with patch.object(ops, 'free_port'), patch.object(m.ssh_transport, 'connect') as connect:
+                    with self.assertRaisesRegex(ValueError, 'Iran IP and callback port'):
+                        ops.quick_add(self.config, data)
+                    connect.assert_not_called()
+
     def test_quick_batch_commits_once_with_all_ports_and_no_mutation_of_original(self):
         before = copy.deepcopy(self.config)
         with patch.object(ops, 'free_port'), patch.object(m.ssh_transport, 'connect', side_effect=[{'id': 'b'*12,'transport':'ssh'}, {'id': 'c'*12,'transport':'frp'}]), \

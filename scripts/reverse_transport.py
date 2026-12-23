@@ -14,6 +14,7 @@ import ssl
 import subprocess
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 
@@ -117,6 +118,60 @@ def folder(kind, identifier):
 def unit(kind, role, identifier):
     if role not in ('server', 'client'): raise ValueError('Invalid native role')
     return 'poolbridge-'+engine(kind)+'-'+role+'-'+ssh.remote_id(identifier)+'.service'
+
+
+def tcp_reachable(address, attempts=1):
+    host, port = ssh.endpoint(address)
+    for attempt in range(attempts):
+        try:
+            with socket.create_connection((host, port), timeout=3):
+                return True
+        except OSError:
+            if attempt + 1 < attempts:
+                time.sleep(1)
+    return False
+
+
+def unit_status(kind, role, identifier):
+    """Return bounded, non-secret diagnostics instead of copying vendor logs."""
+    name = unit(kind, role, identifier)
+    try:
+        result = subprocess.run(['systemctl', 'show', '-p', 'ActiveState', '-p', 'Result', name],
+                                capture_output=True, text=True, timeout=4)
+        fields = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+        logs = subprocess.run(['journalctl', '-u', name, '-n', '30', '--no-pager', '-o', 'cat'],
+                              capture_output=True, text=True, timeout=4).stdout.lower()
+    except (OSError, subprocess.SubprocessError):
+        return {'state': 'unknown', 'reason': 'diagnostics unavailable'}
+    state = fields.get('ActiveState', 'unknown')
+    if state not in ('active', 'inactive', 'activating', 'deactivating', 'failed'):
+        state = 'unknown'
+    checks = (
+        (('oom-kill', 'out of memory', 'oom killer'), 'memory limit reached'),
+        (('address already in use', 'port already used', 'port unavailable'), 'port already in use'),
+        (('certificate', 'x509:', 'tls handshake'), 'TLS handshake or certificate error'),
+        (('authentication failed', 'authorization failed', 'token is incorrect', 'invalid token'), 'authentication rejected'),
+        (('connection refused',), 'connection refused'),
+        (('timeout', 'timed out', 'no recent network activity', 'network is unreachable', 'no route to host'), 'network timeout or unreachable'),
+        (('connection reset', 'broken pipe'), 'connection reset'),
+    )
+    reason = next((message for patterns, message in checks if any(pattern in logs for pattern in patterns)), 'no classified error')
+    if fields.get('Result') == 'oom-kill':
+        reason = 'memory limit reached'
+    return {'state': state, 'reason': reason}
+
+
+def status_foreign(config, identifier, key_id=None):
+    identifier = ssh.remote_id(identifier)
+    value = config.get('reverse_links', {}).get(identifier)
+    if not value:
+        raise ValueError('Native link is not registered on this server')
+    if key_id and value.get('credential_id') != key_id:
+        raise ValueError('Native link belongs to a different API key')
+    status = unit_status(value['engine'], 'client', identifier)
+    status['callback_tcp'] = tcp_reachable(value['callback'])
+    status['core_tcp'] = tcp_reachable('127.0.0.1:'+str(ssh.endpoint(config['listen'])[1]))
+    return status
 
 
 def identity(kind, identifier):
@@ -253,7 +308,11 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 [Install]
 WantedBy=multi-user.target
 ''', 0o644)
-    ssh.start(unit(kind, role, identifier))
+    try:
+        ssh.start(unit(kind, role, identifier))
+    except (OSError, subprocess.SubprocessError):
+        status = unit_status(kind, role, identifier)
+        raise ValueError(f"{kind} {role} startup failed: {status['state']} ({status['reason']}). Check the managed service journal.") from None
 
 
 def stop(kind, role, identifier):
@@ -282,7 +341,25 @@ def sync_foreign(remote):
     ssh.control_call(ssh.ETC/'ssh'/remote['id']/'client.conf',
                      {'action': 'reverse_apply', 'engine': kind, 'id': remote['id'], **remote['reverse'],
                       'public': public, 'local_port': ssh.endpoint(remote['address'])[1]})
-    ssh.wait_ready(remote, timeout=45)
+    try:
+        ssh.wait_ready(remote, timeout=45)
+    except ValueError as error:
+        if 'data path failed' not in str(error):
+            raise
+        local = unit_status(kind, 'server', remote['id'])
+        try:
+            foreign = ssh.control_call(ssh.ETC/'ssh'/remote['id']/'client.conf',
+                                       {'action': 'reverse_status', 'id': remote['id']}, timeout=18)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            foreign = None
+        # All states/reasons returned by the owning service are fixed labels, not raw logs.
+        details = f"Iran service: {local['state']} ({local['reason']})."
+        if isinstance(foreign, dict) and {'state', 'reason', 'callback_tcp', 'core_tcp'} <= foreign.keys():
+            details += f" Foreign client: {foreign['state']} ({foreign['reason']}). Callback TCP: {'reachable' if foreign['callback_tcp'] else 'unreachable'}; foreign core: {'reachable' if foreign['core_tcp'] else 'unreachable'}."
+        else:
+            details += ' Foreign diagnostics unavailable; update both servers.'
+        network = 'TCP and UDP' if kind in UDP_ENGINES else 'TCP'
+        raise ValueError(f"{kind}: data path unavailable. {details} Check {network} {remote['reverse']['callback']} from foreign. Previous connection preserved.") from None
 
 
 def apply_foreign(config, request, key_id=None):
@@ -304,12 +381,8 @@ def apply_foreign(config, request, key_id=None):
     # Verify the actual reverse direction from the foreign server before
     # starting a new TCP carrier. UDP readiness is verified by the full API probe.
     if kind not in UDP_ENGINES:
-        callback_host, callback_port = ssh.endpoint(value['callback'])
-        try:
-            with socket.create_connection((callback_host, callback_port), timeout=5):
-                pass
-        except OSError as error:
-            raise ValueError(f'Iran callback TCP {value["callback"]} unreachable from foreign ({type(error).__name__}). Check Iran firewall/provider and callback IP.') from None
+        if not tcp_reachable(value['callback'], attempts=3):
+            raise ValueError(f'Iran callback TCP {value["callback"]} unreachable from foreign. Check Iran firewall/provider and callback IP.')
     def start_value(v):
         service(kind, 'client', identifier, dict(v, secret=secret(token, kind, identifier),
                 address='127.0.0.1:'+str(v['local_port']), tls_port=ssh.endpoint(config['listen'])[1]))

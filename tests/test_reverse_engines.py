@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -67,6 +68,32 @@ class ReverseEngines(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'different API key'):
                 rt.remove_foreign(config, 'a'*12, key_id='c'*12)
         service.assert_not_called();stop.assert_not_called()
+
+    def test_reverse_diagnostics_are_scoped_and_do_not_return_logs(self):
+        identifier = 'a'*12
+        config = {'listen': '0.0.0.0:9443', 'reverse_links': {identifier: {
+            'engine': 'frp-quic', 'callback': '192.0.2.1:50329', 'credential_id': 'b'*12}}}
+        with patch.object(rt, 'unit_status') as status:
+            with self.assertRaisesRegex(ValueError, 'different API key'):
+                rt.status_foreign(config, identifier, key_id='c'*12)
+            status.assert_not_called()
+        with patch.object(rt.subprocess, 'run', side_effect=[
+            subprocess.CompletedProcess([], 0, stdout='ActiveState=active\nResult=success\n'),
+            subprocess.CompletedProcess([], 0, stdout='private test token; connect timeout: no recent network activity')
+        ]), patch.object(rt, 'tcp_reachable', side_effect=[False, True]):
+            status = rt.status_foreign(config, identifier, key_id='b'*12)
+        self.assertEqual(status, {'state': 'active', 'reason': 'network timeout or unreachable', 'callback_tcp': False, 'core_tcp': True})
+
+    def test_native_failure_collects_diagnostics_before_cleanup(self):
+        remote = {'id': 'a'*12, 'transport': 'frp-quic', 'address': '127.0.0.1:44001',
+                  'reverse': {'callback': '192.0.2.1:50329'}}
+        foreign = {'state': 'active', 'reason': 'network timeout or unreachable', 'callback_tcp': False, 'core_tcp': True}
+        with patch.object(rt, 'identity'), patch.object(rt.ssh, 'control_call', side_effect=[{}, foreign]) as call, \
+             patch.object(rt.ssh, 'wait_ready', side_effect=ValueError('frp-quic data path failed')), \
+             patch.object(rt, 'unit_status', return_value={'state': 'active', 'reason': 'no classified error'}):
+            with self.assertRaisesRegex(ValueError, 'Callback TCP: unreachable; foreign core: reachable'):
+                rt.sync_foreign(remote)
+        self.assertEqual(call.call_args.args[1], {'action': 'reverse_status', 'id': remote['id']})
 
     def test_add_path_reuses_saved_credential_without_replacing_old_mappings(self):
         original = {'role': 'iran', 'remotes': [{'id': 'a'*12, 'name': 'My server', 'endpoint': '192.0.2.1:9444', 'token': 'x'*20}],

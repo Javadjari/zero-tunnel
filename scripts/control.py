@@ -52,7 +52,7 @@ def ensure_transport(protocol):
 
 
 def dispatch(request):
-    if isinstance(request, dict) and request.get('action') in ('reverse_apply', 'reverse_remove'):
+    if isinstance(request, dict) and request.get('action') in ('reverse_apply', 'reverse_remove', 'reverse_status'):
         import reverse_transport as rt
         import operations as ops
         expected = {'action', 'id', 'engine', 'callback', 'public', 'local_port'} if request['action'] == 'reverse_apply' else {'action', 'id'}
@@ -62,6 +62,8 @@ def dispatch(request):
             config = m.load()
             credentials.view(config, KEY_ID)
             if config.get('role') != 'foreign': raise ValueError('Native control requires foreign role')
+            if request['action'] == 'reverse_status':
+                return rt.status_foreign(config, request['id'], key_id=KEY_ID)
             if request['action'] == 'reverse_apply':
                 m.run('systemctl', 'start', m.SERVICE, capture_output=True, timeout=15)
                 rt.apply_foreign(config, request, key_id=KEY_ID)

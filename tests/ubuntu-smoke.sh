@@ -25,9 +25,9 @@ fi
 if [[ "${1:-}" == prepare ]]; then exit 0; fi
 if [[ "${1:-}" != resume ]]; then
 python3 tests/new-carriers-smoke.py
+python3 tests/backpack-smoke.py
 fi
 python3 tests/reverse-smoke.py
-python3 tests/backpack-smoke.py
 python3 tests/upgrade-smoke.py
 python3 tests/hedioum-smoke.py
 python3 tests/panel-smoke.py

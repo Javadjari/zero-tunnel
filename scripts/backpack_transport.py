@@ -14,13 +14,13 @@ import urllib.request
 
 import ssh_transport as ssh
 
-VERSION = 'v2.0.0'
+VERSION = 'v2.1.0'
 BINARY = Path('/usr/local/lib/poolbridge/backpack')
 PREFIX = 'poolbridge-backpack-'
-ARCHIVE_SHA = {'amd64': '6e38749a1d749cbf11eb293457ddc94142a96659350acf6047fc7ef44a6115d3',
-               'arm64': '7f709943079b257856349ddbb370cdd1b386ea7059e11584d9ae1fcab40616fe'}
-BINARY_SHA = {'amd64': '46a7251c864e6b15021abe75255764ee07360d1b86af80e6b36b45b6aed176a8',
-              'arm64': '1dcc0224c28c31307b7bb47aef482465303fdd46f8c57330f718717ff392b830'}
+ARCHIVE_SHA = {'amd64': '40085b14211e496b8f54888d17414544af3ee45e5bf95bef5dcbb858af7c7a38',
+               'arm64': 'fb133132e818f73be0c9fbb93f8b51ad445232b843ff5cf47868e35410acc4cc'}
+BINARY_SHA = {'amd64': '68d4fc3d64c43a7cf6fe4a0d071ebfc278cddbe960d03684a0f5aff6f5d2e239',
+              'arm64': '47766c742fda7322990b9a68637e6cfd3d8471ca3ac9152b25e8e1253cd53e23'}
 
 
 def install():

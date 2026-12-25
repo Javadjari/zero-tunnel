@@ -97,6 +97,8 @@ def verify_upgrade(remote, socks_port, exit_ip):
                     changed.append(name)
             if changed:
                 subprocess.run(['systemctl', 'daemon-reload'], check=True)
+                # The manager resets systemd's start counter before a managed restart.
+                subprocess.run(['systemctl', 'reset-failed', *changed], check=True)
                 subprocess.run(['systemctl', 'restart', *changed], check=True)
             m.ssh_transport.wait_ready(remote, timeout=70)
             transfer(socks_port, exit_ip, 262144)

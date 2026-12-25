@@ -5,7 +5,7 @@
 
 **SSH · AsyncSSH · Paramiko · Rathole · FRP · Hedioum · BackPack · Chisel**
 
-`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `v0.13.0`
+`Ubuntu 22.04 / 24.04` · `amd64 / arm64` · `v0.13.1`
 
 [نصب](#نصب) · [راه‌اندازی BackPack](docs/BACKPACK.md) · [پنل](docs/PANEL.md) · [تست‌ها](https://github.com/Javadjari/zero-tunnel/actions)
 
@@ -171,7 +171,7 @@ sudo zero-tunnel uninstall --purge  # حذف کامل تنظیمات
 
 ## منبع مؤلفه‌ها
 
-BackPack v2.0.0 به‌شکل باینری رسمی و تغییرنیافته اجرا می‌شود؛ [سورس و انتشار](https://github.com/AminMGMT/BackPack/releases/tag/v2.0.0) و [مجوز AGPL-3.0](https://github.com/AminMGMT/BackPack/blob/v2.0.0/LICENSE) در دسترس‌اند.
+BackPack v2.1.0 به‌شکل باینری رسمی و تغییرنیافته اجرا می‌شود؛ [سورس و انتشار](https://github.com/AminMGMT/BackPack/releases/tag/v2.1.0) و [مجوز AGPL-3.0](https://github.com/AminMGMT/BackPack/blob/v2.1.0/LICENSE) در دسترس‌اند.
 
 Based on BackPack by Amin Mohammadi (AminMGMT)
 https://github.com/AminMGMT/BackPack

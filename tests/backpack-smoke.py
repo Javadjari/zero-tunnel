@@ -7,8 +7,10 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+from unittest.mock import patch
 
 sys.path.insert(0, '/usr/local/lib/poolbridge')
 import manager as m
@@ -70,6 +72,39 @@ def transfer(port, exit_ip, size=1024*1024):
         assert seen == [exit_ip], seen
 
 
+def verify_upgrade(remote, socks_port, exit_ip):
+    identifier = remote['id']
+    units = [bp.PREFIX+role+'-'+identifier+'.service' for role in ('server', 'client')]
+    paths = [m.ssh_transport.UNITS/name for name in units]
+    configs = [path.read_text() for path in paths]
+    with tempfile.TemporaryDirectory(prefix='.backpack-ci-', dir=bp.BINARY.parent) as temp:
+        legacy = Path(temp)/'backpack'
+        # CI runners are linux/amd64. Use the same verified installer for the previous release.
+        with patch.multiple(bp, BINARY=legacy, VERSION='v2.0.0',
+                            ARCHIVE_SHA={'amd64': '6e38749a1d749cbf11eb293457ddc94142a96659350acf6047fc7ef44a6115d3'},
+                            BINARY_SHA={'amd64': '46a7251c864e6b15021abe75255764ee07360d1b86af80e6b36b45b6aed176a8'}):
+            bp.install()
+        legacy_configs = [config.replace(f'ExecStart={bp.BINARY} ', f'ExecStart={legacy} ') for config in configs]
+        assert all(old != new for old, new in zip(legacy_configs, configs))
+
+        def verify_versions(server_old, client_old):
+            for path, old, legacy_config, current in zip(paths, (server_old, client_old), legacy_configs, configs):
+                m.ssh_transport.write(path, legacy_config if old else current, 0o644)
+            subprocess.run(['systemctl', 'daemon-reload'], check=True)
+            subprocess.run(['systemctl', 'restart', *units], check=True)
+            m.ssh_transport.wait_ready(remote, timeout=70)
+            transfer(socks_port, exit_ip, 262144)
+            print(f'BackPack server {"v2.0.0" if server_old else bp.VERSION}, client {"v2.0.0" if client_old else bp.VERSION}: pinned API and SOCKS transfer passed', flush=True)
+
+        try:
+            verify_versions(True, True)
+            verify_versions(False, True)
+            verify_versions(False, False)
+            verify_versions(True, False)
+        finally:
+            verify_versions(False, False)
+
+
 try:
     with iran_role(m):
         callback = '127.0.0.1:'+str(ops.free_port())
@@ -86,6 +121,7 @@ try:
             config['mappings'].append({'listen': '127.0.0.1:'+str(port), 'name': exit_['name'], 'remote_id': remote['id'], 'exit_id': exit_['id']})
         m.save(config)
         for index, port in enumerate(ports): transfer(port, foreign['exits'][index]['ip'])
+        verify_upgrade(remote, ports[0], foreign['exits'][0]['ip'])
         # Rebuild only the Iran side from saved state, including deleted SSH
         # identities; the foreign peer reconnects without visiting its panel.
         for name in ('identity', 'known_hosts', 'client.conf'):

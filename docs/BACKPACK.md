@@ -1,6 +1,6 @@
 # BackPack در PoolBridge 0.7
 
-موتور رسمی **BackPack v2.0.0** به‌شکل یک برنامهٔ مستقل اجرا می‌شود. نصب‌کنندهٔ اصلی BackPack، پنل داخلی، مانیتور جدا، L3، sysctl، TUN و تغییر SSH سیستم اجرا نمی‌شوند. فایل‌ها و سرویس‌های نصب مستقل آن حفظ می‌شوند.
+موتور رسمی **BackPack v2.1.0** به‌شکل یک برنامهٔ مستقل اجرا می‌شود. نصب‌کنندهٔ اصلی BackPack، پنل داخلی، مانیتور جدا، L3، sysctl، TUN و تغییر SSH سیستم اجرا نمی‌شوند. فایل‌ها و سرویس‌های نصب مستقل آن حفظ می‌شوند.
 
 ## مسیر واقعی
 
@@ -50,7 +50,7 @@ sudo systemctl show poolbridge.slice -p MemoryCurrent -p MemoryMax
 
 فایل اجرایی: `/usr/local/lib/poolbridge/backpack`؛ TOML و state خصوصی: `/etc/poolbridge/backpack`؛ سرویس‌ها: `poolbridge-backpack-server-<id>` در ایران و `poolbridge-backpack-client-<id>` در خارج. فایل‌های `/etc/backpack`، `/root/BackPack` و `/usr/local/bin/backpack` نصب مستقل تغییر نمی‌کنند.
 
-[انتشار و سورس اصلی v2.0.0](https://github.com/AminMGMT/BackPack/releases/tag/v2.0.0) · [مجوز AGPL-3.0](https://github.com/AminMGMT/BackPack/blob/v2.0.0/LICENSE).
+[انتشار و سورس اصلی v2.1.0](https://github.com/AminMGMT/BackPack/releases/tag/v2.1.0) · [مجوز AGPL-3.0](https://github.com/AminMGMT/BackPack/blob/v2.1.0/LICENSE).
 
 Based on BackPack by Amin Mohammadi (AminMGMT)
 https://github.com/AminMGMT/BackPack

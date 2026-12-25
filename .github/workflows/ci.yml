@@ -55,6 +55,8 @@ jobs:
           sudo env "PATH=$PATH" python3 tests/panel-tls-smoke.py
       - name: Install and configure disposable hosts
         run: sudo env "PATH=$PATH" bash tests/ubuntu-smoke.sh prepare
+      - name: Test BackPack upgrades, TCP and TCPMux
+        run: sudo env "PATH=$PATH" python3 tests/backpack-smoke.py
       - name: Exercise all new TCP/UDP and SSH carriers
         run: sudo env "PATH=$PATH" python3 tests/new-carriers-smoke.py
       - name: Configure, update, rollback, uninstall
